@@ -1,6 +1,18 @@
 {
   "schema": 2,
   "modules": {
+    "groups/atlas/mcp/maimai": {
+      "version": "e8d8b66809e04399d312ebc141b9d4cef0094ec97f393d8733e287bc1f1f1034",
+      "files": {
+        "mcp.json": "448b4c3e64e1a05e63f2d7d297faf54a4cd5309f",
+        "server.mjs": "41fd8071085e2bfd16cee3fba6945ce5a811345a"
+      },
+      "release": {
+        "source": "home",
+        "revision": "23382fd265cec41360acd8445b9230637469793563490e2a310583f277fda057",
+        "version": "e8d8b66809e04399d312ebc141b9d4cef0094ec97f393d8733e287bc1f1f1034"
+      }
+    },
     "groups/atlas/plugins/currency": {
       "version": "9b8e4cc0fc2be693021c84e3d6a90bb8937ef59dfd3043442909a79d9458cede",
       "dependencies": [
@@ -569,7 +581,7 @@
       }
     },
     "skills/module-manager": {
-      "version": "bea7938db1301085ce28b5a5bc6e9569fa2bc6e1c0510a4f6b3edd4d2cadb05c",
+      "version": "1353ee8275763f38404a5bf8f0887340d73b2f453c103f518f01c4c23ea1d31f",
       "dependencies": [
         "Node.js 24",
         "plugins/github_client",
@@ -577,14 +589,14 @@
       ],
       "release": {
         "source": "home",
-        "revision": "5df7f3c1d719976fcb8a30d8c1f1cf3ad74a3bb87769237cf452f236ee5776f9",
-        "version": "bea7938db1301085ce28b5a5bc6e9569fa2bc6e1c0510a4f6b3edd4d2cadb05c"
+        "revision": "dff6dfa7029257bc356b4d2dc948db8ac0789aa34f62045af4d3665367502137",
+        "version": "1353ee8275763f38404a5bf8f0887340d73b2f453c103f518f01c4c23ea1d31f"
       },
       "files": {
-        "SKILL.md": "625e078136a826e16df12556a5dd3191ed5ebbba",
-        "cli.mjs": "aa9dd691ccd78123d179f6dda378239aa5bb90b1",
+        "SKILL.md": "7aeba53317d2869140fd891de5ab07b163b181d8",
+        "cli.mjs": "7e770281743b804d13fbb7c636322627b0ba20d5",
         "inventory.mjs": "c06fbbcdce48e864616777e2674e33ac87527663",
-        "test.mjs": "a0a0b69ac1b3daa2eae4ab290dfbbfdc807192e5"
+        "test.mjs": "4965995108a485e4d42870e94f7c8ea9e1d64e3a"
       }
     },
     "skills/steam-webapi": {

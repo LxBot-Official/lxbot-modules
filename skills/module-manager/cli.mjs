@@ -17,6 +17,7 @@ import {
 
 const isCommit = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
 const revisionPattern = /^[0-9a-f]{64}$/;
+const releaseSourcePattern = /^release:([0-9a-f]{64})$/;
 
 async function discover(root, prefix = '') {
   const names = [];
@@ -81,6 +82,29 @@ function selected(paths) {
   return paths;
 }
 
+function parseRecordFlags(tokens) {
+  const records = [];
+  const rest = [];
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i] === '--record') {
+      const spec = tokens[++i];
+      if (!spec) throw Error('Expected --record <module>:<home|standalone>:<revision>[:sep1,sep2]');
+      const parts = spec.split(':');
+      if (parts.length < 3 || parts.length > 4)
+        throw Error('Invalid --record format; expected <module>:<home|standalone>:<revision>[:sep1,sep2]');
+      const [name, kind, revision, sepSpec] = parts;
+      if (!['home', 'standalone'].includes(kind) || !revisionPattern.test(revision))
+        throw Error('Invalid --record source or revision');
+      const separate =
+        sepSpec === undefined ? undefined : sepSpec === '' || sepSpec === '-' ? [] : sepSpec.split(',');
+      records.push({ name, kind, revision, separate });
+    } else {
+      rest.push(tokens[i]);
+    }
+  }
+  return { records, rest };
+}
+
 async function readGithub(request) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -115,12 +139,12 @@ export async function run(
       throw Error('This group is not bound to the current workspace');
     return { root: conversation(root), relative: path.slice(prefix.length), scope: 'conversation' };
   }
+  const scanLive = async (root) => [
+    ...(await discover(root)),
+    ...(prefix ? await discover(conversation(root), prefix) : []),
+  ];
   if (command === 'discover' && !params.length) {
-    const scan = async (root) => [
-      ...(await discover(root)),
-      ...(prefix ? await discover(conversation(root), prefix) : []),
-    ];
-    return { group: alias ?? null, live: await scan(roots.live), draft: await scan(roots.draft) };
+    return { group: alias ?? null, live: await scanLive(roots.live), draft: await scanLive(roots.draft) };
   }
   const account = await readGithub(() => github.status());
   if (!account.authenticated) throw Error('GitHub account is not connected');
@@ -214,7 +238,8 @@ export async function run(
         differences,
       };
     }
-    return { repository: fullName, sha, group: alias ?? null, modules };
+    const untracked = (await scanLive(roots.live)).filter((name) => !Object.hasOwn(index.modules, name));
+    return { repository: fullName, sha, group: alias ?? null, modules, untracked };
   }
   if (
     command === 'history' &&
@@ -313,6 +338,36 @@ export async function run(
     });
     return { number: result.number, url: result.html_url };
   }
+  if (command === 'merge' && params.length === 2 && second.trim()) {
+    const head = branchName(first);
+    if (head === main || isCommit(head)) throw Error('Use a feature branch for merge');
+    const title = second.trim();
+    const pr = await github.call('pulls.create', {
+      ...target,
+      body: { head, base: main, title, draft: false },
+    });
+    const merged = await github.call('pulls.merge', {
+      ...target,
+      pull_number: pr.number,
+      body: { merge_method: 'squash', commit_title: title },
+    });
+    let branchDeleted = false;
+    if (merged.merged) {
+      await github.call('git.delete-ref', { ...target, ref: `heads/${head}` }).then(
+        () => {
+          branchDeleted = true;
+        },
+        () => {},
+      );
+    }
+    return {
+      number: pr.number,
+      url: pr.html_url,
+      sha: merged.sha,
+      merged: Boolean(merged.merged),
+      branchDeleted,
+    };
+  }
   if (command !== 'plan' && command !== 'push')
     throw Error('Invalid command or arguments. See SKILL.md');
   const branch = branchName(first);
@@ -321,10 +376,12 @@ export async function run(
     typeof second === 'string' &&
     dirname(second) === roots.workspace &&
     /^lxbot-modules-[A-Za-z0-9]{6}$/.test(second.slice(roots.workspace.length + 1));
-  if (!checkout && !['live', 'draft', 'record', 'remove'].includes(second))
-    throw Error('Expected live, draft, checkout directory, record or remove');
-  const source = checkout ? second : (roots[second] ?? second);
-  const selection = params.slice(command === 'plan' ? 2 : 4);
+  const releaseMatch = typeof second === 'string' ? releaseSourcePattern.exec(second) : null;
+  if (!checkout && !releaseMatch && !['live', 'draft', 'record', 'remove'].includes(second))
+    throw Error('Expected live, draft, release:<revision>, checkout directory, record or remove');
+  const source = checkout ? second : releaseMatch ? second : (roots[second] ?? second);
+  const rawSelection = params.slice(command === 'plan' ? 2 : 4);
+  const { records, rest: selection } = second === 'record' ? { records: [], rest: rawSelection } : parseRecordFlags(rawSelection);
   const { sha, entries, index } = await snapshot(branch);
   const changes = [],
     additions = [],
@@ -344,7 +401,13 @@ export async function run(
     item.release = { source: kind, revision, version, ...(separate.length ? { separate } : {}) };
   } else {
     const paths = selected(selection);
-    if (second !== 'remove' && !(await lstat(source)).isDirectory())
+    if (releaseMatch) {
+      const modules = new Set(paths.map((path) => moduleOf(path)));
+      if (modules.size !== 1) throw Error('release:<revision> source accepts files from one plugin module');
+      const [only] = modules;
+      if (!/(?:^|\/)plugins\/[^/]+$/.test(only))
+        throw Error('release:<revision> source is only for standalone plugin modules');
+    } else if (second !== 'remove' && !(await lstat(source)).isDirectory())
       throw Error('Invalid source directory');
     for (const path of paths) {
       const before = entries.get(path) ?? null;
@@ -357,16 +420,19 @@ export async function run(
         continue;
       }
       const name = moduleOf(path);
+      const relInModule = path.slice(name.length + 1);
       const release = index.modules[name]?.release;
       if (
         !checkout &&
-        (release?.separate?.includes(path.slice(name.length + 1)) ||
+        (release?.separate?.includes(relInModule) ||
           (second === 'live' && release?.source === 'standalone'))
       )
         throw Error(`Use a reviewed checkout for ${path}`);
       const { root, relative } = checkout
         ? { root: source, relative: path }
-        : location(source, path);
+        : releaseMatch
+          ? { root: conversation(roots.live), relative: `.plugin-releases/${releaseMatch[1]}/${relInModule}` }
+          : location(source, path);
       const bytes = await localFile(root, relative);
       if (!bytes) throw Error(`Missing source: ${path}`);
       checkPublicFile(path, bytes);
@@ -377,15 +443,37 @@ export async function run(
       additions.push({ path, contents: bytes.toString('base64') });
     }
   }
-  if (changes.length || second === 'record') {
-    const bytes = serialize(inventory(entries, index));
+  const nextIndex = inventory(entries, index);
+  for (const rec of records) {
+    const item = nextIndex.modules[rec.name];
+    if (!item) throw Error(`Unknown module in --record: ${rec.name}`);
+    if (rec.name.startsWith('groups/')) location(roots.live, `${rec.name}/plugin.json`);
+    const separate = rec.separate ?? index.modules[rec.name]?.release?.separate ?? [];
+    if (separate.some((file) => !Object.hasOwn(item.files, file)))
+      throw Error(`Invalid separate file in --record: ${rec.name}`);
+    item.release = {
+      source: rec.kind,
+      revision: rec.revision,
+      version: item.version,
+      ...(separate.length ? { separate } : {}),
+    };
+  }
+  if (changes.length || second === 'record' || records.length) {
+    const bytes = serialize(nextIndex);
     const before = entries.get('manifest.json') ?? null;
     if (before !== hash(bytes)) {
       changes.push({ path: 'manifest.json', before, after: hash(bytes) });
       additions.push({ path: 'manifest.json', contents: bytes.toString('base64') });
     }
   }
-  const plan = { repository: fullName, branch, sha, source, changes };
+  const plan = {
+    repository: fullName,
+    branch,
+    sha,
+    source,
+    ...(records.length ? { records } : {}),
+    changes,
+  };
   const digest = createHash('sha256').update(JSON.stringify(plan)).digest('hex');
   if (command === 'plan') return { ...plan, digest };
   if (digest !== third) throw Error('Branch or files changed. Review a new plan');
