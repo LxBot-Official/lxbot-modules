@@ -1,6 +1,7 @@
 "use strict";
 
 const { createHash, randomUUID } = require("node:crypto");
+const { accountKey, accountIndex } = require("./accounts.cjs");
 const { loadRecords, loadState, saveState, withStoreLock } = require("./store.cjs");
 const { bounded, mapWithConcurrency, UNKNOWN_GAME_LABEL } = require("./steam_profile.cjs");
 
@@ -23,13 +24,13 @@ function attemptId(event, record, legacy = false) {
   // Still recognize an in-flight dispatch left by the pre-API revision.
   const identity = (app, game, name) => legacy ? name : app ? ["app", app] : game ? ["game", game] : name;
   return createHash("sha256").update(JSON.stringify([
-    record.userId, record.steamId64, record.updatedAt, event.kind,
+    accountKey(record), record.steamId64, record.updatedAt, event.kind,
     identity(event.prevAppId, event.prevGameId, event.prevGame), identity(event.appId, event.gameId, event.gameName),
   ])).digest("hex");
 }
 
 function bindingId(record) {
-  return createHash("sha256").update(JSON.stringify([record.userId, record.steamId64, record.updatedAt])).digest("hex");
+  return createHash("sha256").update(JSON.stringify([accountKey(record), record.steamId64, record.updatedAt])).digest("hex");
 }
 
 function installPolling(ctx, opts) {
@@ -177,7 +178,7 @@ function installPolling(ctx, opts) {
 
   async function fetchProfiles(records, snapshots, entry, signal) {
     const deadline = withDeadline(signal, pollTimeoutMs);
-    const age = (record) => Date.parse(snapshots[record.userId]?.updatedAt) || 0;
+    const age = (record) => Date.parse(snapshots[accountKey(record)]?.updatedAt) || 0;
     // A partial timeout must not permanently starve the same tail of the list.
     records.sort((a, b) => age(a) - age(b));
     const ids = [...new Set(records.map(record => record.steamId64))];
@@ -216,35 +217,35 @@ function installPolling(ctx, opts) {
   async function poll(claimed, session, signal) {
     const { statePath, dataPath } = getPaths();
     const { plan, entry, snapshots } = claimed;
-    const records = Object.values(loadRecords(dataPath).records);
+    const records = Object.values(accountIndex(loadRecords(dataPath)));
     const profiles = await fetchProfiles(records, snapshots, entry, signal);
     signal.throwIfAborted();
     const observed = now();
-    const byUser = new Map(records.map(r => [r.userId, r]));
-    const unchanged = (rec) => rec && byUser.get(rec.userId)?.steamId64 === rec.steamId64 &&
-      byUser.get(rec.userId)?.updatedAt === rec.updatedAt;
+    const byAccount = new Map(records.map(r => [accountKey(r), r]));
+    const unchanged = (rec) => rec && byAccount.get(accountKey(rec))?.steamId64 === rec.steamId64 &&
+      byAccount.get(accountKey(rec))?.updatedAt === rec.updatedAt;
     // Filled outside the lock while building the image. The final, revalidated
     // batch can still use its own localized text if the image is discarded.
     const titles = new Map();
     const resolveChanges = (state) => {
-      const current = loadRecords(dataPath).records;
+      const current = accountIndex(loadRecords(dataPath));
       const valid = Object.values(current).filter(unchanged);
-      const results = new Map(valid.map(rec => [rec.userId, profiles.get(rec.steamId64)]));
+      const results = new Map(valid.map(rec => [accountKey(rec), profiles.get(rec.steamId64)]));
       const changes = computePollTransitions(valid, results, state.snapshots, observed, titles);
       const events = [], messages = [], attempts = {};
       changes.events.forEach((event, i) => {
-        const id = attemptId(event, current[event.userId]);
+        const id = attemptId(event, current[event.accountKey]);
         if (state.poll.pending?.includes(id) ||
-            state.poll.pending?.includes(attemptId(event, current[event.userId], true))) return;
+            state.poll.pending?.includes(attemptId(event, current[event.accountKey], true))) return;
         events.push(event);
         messages.push(changes.messages[i]);
-        attempts[bindingId(current[event.userId])] = id;
+        attempts[bindingId(current[event.accountKey])] = id;
       });
       const unresolved = {};
       for (const rec of valid) {
         const key = bindingId(rec);
-        if (state.poll.pendingByBinding?.[key] && (!isUsableProfile(results.get(rec.userId), rec.steamId64) ||
-            changes.nextSnapshots[rec.userId]?.unconfirmedStopAt || changes.nextSnapshots[rec.userId]?.unconfirmedGame)) {
+        if (state.poll.pendingByBinding?.[key] && (!isUsableProfile(results.get(accountKey(rec)), rec.steamId64) ||
+            changes.nextSnapshots[accountKey(rec)]?.unconfirmedStopAt || changes.nextSnapshots[accountKey(rec)]?.unconfirmedGame)) {
           unresolved[key] = state.poll.pendingByBinding[key];
         }
       }
@@ -297,10 +298,10 @@ function installPolling(ctx, opts) {
     await withStoreLock(statePath, signal, () => {
       const state = loadState(statePath);
       if (!sameSchedule(state, plan)) return;
-      const current = loadRecords(dataPath).records;
+      const current = accountIndex(loadRecords(dataPath));
       const retry = new Set();
       if (["failed", "skipped"].includes(entry.delivery)) {
-        for (const event of batch.events) retry.add(event.userId);
+        for (const event of batch.events) retry.add(event.accountKey);
       }
       // A definite failure retains just the affected baselines. Re-check the live
       // profile on the next regular tick instead of replaying a stale notification.

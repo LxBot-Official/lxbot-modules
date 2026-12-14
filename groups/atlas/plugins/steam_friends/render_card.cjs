@@ -136,7 +136,8 @@ function game(item, stopped = false) {
   const fallback = item.isNonSteam ? "非 Steam 游戏" : stopped ? "游戏" : "未知游戏";
   const title = (stopped ? item.prevGame : item.gameName) || fallback;
   const tag = item.isNonSteam && title !== '非 Steam 游戏' ? '<span class="external">非 Steam</span>' : '';
-  return `<div class="game">${tag}<bdi>${escapeHtml(title)}</bdi></div>`;
+  const detail = !stopped && item.richText ? `<div class="presence-detail"><bdi>${escapeHtml(item.richText)}</bdi></div>` : '';
+  return `<div class="game">${tag}<bdi>${escapeHtml(title)}</bdi></div>${detail}`;
 }
 
 const CSS = `
@@ -203,6 +204,8 @@ const CSS = `
     display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
     overflow:hidden; overflow-wrap:anywhere; color:var(--lime); margin-top:3px; font-size:20px; line-height:1.32; font-weight:700;
   }
+  .presence-detail { color:#c2d6e4; font-size:16px; margin-top:2px; overflow-wrap:anywhere;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
   .external { font-size:14px; border:1px solid #a8de7166; color:#cced9f; padding:1px 5px; margin-right:6px; vertical-align:2px; border-radius:3px; white-space:nowrap }
   .cover { flex:none; width:168px; aspect-ratio:8/3; border-radius:3px; position:relative; background:#132332; box-shadow:0 3px 9px #03091370 }
   .cover::after { content:''; position:absolute; inset:0; border-radius:inherit; border:1px solid #f4faff24 }
@@ -217,7 +220,7 @@ const CSS = `
   .compact .primary { font-size:18px }
 `;
 
-function statusFrame({ count, nowMs, filterLabel, body }) {
+function statusFrame({ count, unit, nowMs, filterLabel, body }) {
   const time = formatBeijingTime(nowMs);
   const empty = filterLabel ? '没有匹配的好友' : '暂无好友状态';
   // Only visible content needs fallbacks. Elide tags (including image data)
@@ -233,7 +236,7 @@ ${fonts}
       ${filterLabel ? `<div class="filter clip">筛选 · <bdi>${escapeHtml(filterLabel)}</bdi></div>` : ''}
     </header>
     <main>${count ? body : `<div class="empty">${icon('person')}${empty}</div>`}</main>
-    <footer><span>共 ${count} 人</span><span>/steam 帮助</span></footer>
+    <footer><span>共 ${count} ${unit}</span><span>/steam 帮助</span></footer>
     </div></body></html>`;
 }
 
@@ -258,9 +261,127 @@ function buildStatusCardHtml({ items = [], nowMs = Date.now(), filterLabel = '' 
     rows += group.map(item => friend(item, state)).join('');
   }
   return statusFrame({
-    count: items.length, nowMs, filterLabel,
+    count: items.length, unit: items.some(item => item?.accountLabel) ? "个账号" : "人", nowMs, filterLabel,
     body: `<div class="stats">${stats}</div>${rows}`,
   });
+}
+
+const VALUE_CARD_WIDTH = 600;
+const VALUE_CSS = `
+  #steam-card { width:${VALUE_CARD_WIDTH}px; --edge:22px }
+  header { padding:15px var(--edge) }
+  .player { padding:15px var(--edge); background:#16324b88; --accent:var(--blue) }
+  .player.row > .avatar { width:54px }
+  .player .info { overflow-wrap:anywhere; font-size:21px; font-weight:700 }
+  .subname { color:var(--muted); font-size:15px; font-weight:400; margin-top:2px }
+  .binding { flex:none; font-size:15px; color:#b9e6ff; border-radius:4px; background:#62b9ff16; border:1px solid #8cd6ff40; padding:4px 9px }
+  .totals { display:grid; grid-template-columns:1fr 1fr; padding:15px 0 12px; background:linear-gradient(110deg,#1c4564,#15344d 45%,#1e3c42) }
+  .total { min-width:0; padding-inline:var(--edge); color:#cce6f7; font-size:17px; font-weight:500 }
+  .total + .total { border-left:1px solid #92cce84a; color:#d0eac0 }
+  .amount { font-weight:700; color:#fff; margin-top:5px; line-height:1.45; letter-spacing:-.7px; overflow-wrap:anywhere }
+  .total + .total .amount,.sale { color:var(--lime) }
+  .amount small { font-size:.72em }
+  .figures { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:baseline; font-size:17px; padding:12px var(--edge) 11px; background:#0e1d2e8c }
+  .figures b { font-size:21px; color:var(--blue) }
+  .parts { display:flex; width:100%; align-items:center; gap:20px; flex-wrap:wrap; color:#c6d6e6; font-size:16px }
+  .parts span::before { content:''; display:inline-block; margin-right:7px; width:8px; height:8px; vertical-align:2px; background:var(--blue); border-radius:50% }
+  .parts span:nth-child(2)::before { background:var(--lime) }
+  .parts span:nth-child(3)::before { background:#8398af }
+  .note { padding:8px var(--edge); background:#613f1d40; color:#f7ca8b; font-size:15px }
+  section { background:#13263945 }
+  h2 { display:flex; align-items:center; gap:9px; border-block:1px solid #a4d9ff26; padding:10px var(--edge); color:#eff8ff; font-size:20px; background:linear-gradient(105deg,#234969,#17334f) }
+  h2::before { content:''; background:var(--blue); width:4px; height:20px; border-radius:2px }
+  h2 small { margin-left:auto; font-size:15px; font-weight:400; color:#c2d9ec }
+  .ranked { display:grid; align-items:center; grid-template-columns:21px 120px 1fr auto; gap:12px; padding:10px var(--edge) }
+  .ranked + .ranked { border-top:1px solid #97caff21 }
+  .ranked:first-of-type { background:#3b678324 }
+  .rank { color:var(--muted); font-size:19px; text-align:center; font-weight:700 }
+  .ranked:first-of-type .rank { color:#ffdc89 }
+  .thumb { position:relative; display:grid; place-items:center; color:#7db5db; width:120px; height:45px; border-radius:4px; background:linear-gradient(125deg,#244760,#1e344a); box-shadow:0 2px 5px #05121f80 }
+  .thumb .icon { width:26px; height:26px }
+  .thumb img { position:absolute; width:100%; height:100%; inset:0; border-radius:inherit; object-fit:cover }
+  .title { font-size:18px; color:#f1f7ff; font-weight:700; overflow-wrap:anywhere; line-height:1.35 }
+  .detail { margin-top:3px; display:flex; flex-wrap:wrap; align-items:center; gap:7px; font-size:15px; color:#b2c8df }
+  .discount { font-size:14px; background:#446224; border-radius:3px; color:#ceff98; padding:0 5px; font-weight:700 }
+  .reading { text-align:right; font-size:18px; font-weight:700; max-width:180px; overflow-wrap:anywhere }
+  .sale,.price { font-size:16px; font-weight:500; margin-top:2px }
+  .price { color:var(--muted) }
+  .track { height:5px; border-radius:3px; background:#87bbdf2e; margin-top:9px }
+  .track div { height:100%; border-radius:inherit; min-width:2px; background:linear-gradient(90deg,#349cd8,#77dcff) }
+  .playing .ranked { grid-template-columns:21px 120px minmax(0,1fr) 159px }
+  .playing .reading { color:var(--blue) }
+  .none { text-align:center; padding:15px; color:var(--muted) }
+  footer { display:block; line-height:1.65; padding:12px var(--edge); color:#abc1d6 }
+`;
+
+function money(cents) {
+  if (cents == null) return '暂无数据';
+  return '¥' + (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function total(label, cents) {
+  const amount = money(cents);
+  const size = Math.min(36, Math.floor(375 / amount.length));
+  return `<div class="total">${label}<div class="amount" style="font-size:${size}px">${amount.replace(/(\.\d\d)$/, '<small>$1</small>')}</div></div>`;
+}
+
+function valueRanking(rows, playing, text) {
+  const title = playing ? '玩最久 TOP 5' : '原价最贵 TOP 5';
+  const legend = playing ? '游玩时长 / 原价' : '原价 / 折后价';
+  const empty = playing ? '暂无可见的游玩时长' : '暂无可用的付费游戏标价';
+  const body = rows.map((g, i) => {
+    const price = g.price;
+    const original = g.free || price?.initial === 0 ? '免费' : price ? money(price.initial) : '未定价';
+    const sale = price && price.final < price.initial;
+    const discount = sale ? Math.min(price.final ? 99 : 100, Math.round((price.initial - price.final) / price.initial * 100)) : 0;
+    const tag = discount ? `<span class="discount">−${discount}%</span>` : '';
+    const detail = playing ? `<div class="track"><div style="width:${(g.minutes / rows[0].minutes * 100).toFixed(2)}%"></div></div>`
+      : `<div class="detail">${escapeHtml(g.duration)}${tag}</div>`;
+    const reading = playing ? `${escapeHtml(g.duration)}<div class="price">${original}</div>`
+      : original + (sale ? `<div class="sale">${money(price.final)}</div>` : '');
+    return `<div class="ranked"><span class="rank">${i + 1}</span>
+      <div class="thumb">${icon('in-game')}${image(g.gameImageDataUri)}</div>
+      <div class="info"><div class="title"><bdi>${text(g.name)}</bdi></div>${detail}</div>
+      <div class="reading">${reading}</div></div>`;
+  }).join('');
+  return `<section class="${playing ? 'playing' : 'expensive'}"><h2>${title}<small>${legend}</small></h2>
+    ${body || `<div class="none">${empty}</div>`}</section>`;
+}
+
+function buildValueCardHtml(report) {
+  let shortened = false;
+  function text(raw) {
+    const chars = Array.from(String(raw || ''));
+    if (chars.length <= 96) return escapeHtml(raw);
+    shortened = true;
+    return escapeHtml(chars.slice(0, 95).join('') + '…');
+  }
+  const { accountLabel, groupName, steamName, friendCode, notices, nowMs } = report;
+  const name = steamName || groupName || `好友码 ${friendCode}`;
+  const secondary = accountLabel ? (steamName && groupName && steamName !== groupName ? `群昵称 · ${groupName}` : '')
+    : steamName ? `好友码 ${friendCode}` : '';
+  const binding = accountLabel ? `已绑定 · ${accountLabel}` : '按号码查询';
+  const body = `<header><div class="mast"><div class="brand">${LOGO}STEAM</div><h1>游戏库估价</h1>
+      <time>${escapeHtml(formatBeijingTime(nowMs))}</time></div></header>
+    <div class="row player">${avatar(report)}<div class="info"><bdi>${text(name)}</bdi>
+      ${secondary ? `<div class="subname"><bdi>${text(secondary)}</bdi></div>` : ''}</div>
+      <span class="binding">${escapeHtml(binding)}</span></div>
+    <div class="totals">${total('国区原价合计', report.initial)}${total('当前折后合计', report.final)}</div>
+    <div class="figures"><span>共 <b>${report.total}</b> 款游戏</span><span>累计游玩 <b>${escapeHtml(report.duration)}</b></span>
+      <div class="parts"><span>付费 ${report.paid}</span><span>免费 ${report.free}</span><span>未定价 ${report.unpriced}</span></div></div>
+    ${notices.map(note => `<div class="note">${escapeHtml(note)}</div>`).join('')}
+    ${valueRanking(report.expensive, false, text)}${valueRanking(report.longest, true, text)}
+    <footer>按 Steam 国区商店本体标价估算，价格缓存 24 小时。<br>
+      仅统计可见游戏，隐藏游戏、未公开 DLC 和停售等无标价项目不计价。${shortened ? '<br>过长名称已用省略号标示。' : ''}</footer>`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    <style>${CSS}\n${VALUE_CSS}\n${fontCss(body.replace(/<[^>]*>/g, ''))}</style></head><body>
+    <main id="steam-card">${body}</main></body></html>`;
+}
+
+async function renderValueCard(data, options = {}) {
+  const html = buildValueCardHtml(data);
+  const result = await renderHtmlToPng(html, { ...options, width: VALUE_CARD_WIDTH });
+  return { ...result, html };
 }
 
 // Steam desktop FriendInGame toast (SteamTracking 3b34c53fe4a9, steamui/ui.js
@@ -296,6 +417,8 @@ const TOAST_CSS = `
   .alias::after { content:')' }
   .after { color:var(--name); margin-left:4px }
   .game { color:var(--title) }
+  .presence-detail { color:#c4cfba; overflow-wrap:anywhere; display:-webkit-box;
+    -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
   .external { color:#b8bcbf; margin-right:4px }
   .meta { display:flex; gap:4px; color:#a4abb4; margin-top:2px }
   .elapsed { flex:none; max-width:100% }
@@ -511,6 +634,9 @@ async function renderNotifyCard(data, options = {}) {
 
 module.exports = {
   MAX_RENDER_FILES,
+  VALUE_CARD_WIDTH,
+  buildValueCardHtml,
+  renderValueCard,
   STATUS_CARD_WIDTH,
   NOTIFY_CARD_WIDTH,
   escapeHtml,

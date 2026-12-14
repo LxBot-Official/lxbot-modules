@@ -1,5 +1,7 @@
 "use strict";
 
+const { createTitleResolver } = require("./game_titles.cjs");
+const { createRichPresenceResolver } = require("./rich_presence.cjs");
 const { fromSteamId64 } = require("./steam_id.cjs");
 const { cleanText, gameFields } = require("./player_summaries.cjs");
 const { bounded, normalizeAppId, NON_STEAM_GAME_LABEL } = require("./steam_profile.cjs");
@@ -32,7 +34,10 @@ function friendProfile(row) {
   // us the title, but it doesn't tell us which persona state to display.
   if (state < 0 && row.presence != null) return null;
   if (state < 0) profile.personaState = null;
-  const gameName = cleanText(game.name, 512) || null;
+  const title = cleanText(game.name, 512);
+  const gameName = title && title.toLowerCase() !== `appid ${fields.appId}` ? title : null;
+  if (fields.appId && row.richPresence && typeof row.richPresence === "object" && !Array.isArray(row.richPresence))
+    profile.richPresence = row.richPresence;
   return { ...profile, ...fields, status: "in-game", onlineState: "in-game", gameName };
 }
 
@@ -72,16 +77,20 @@ async function selectedFriends(ctx, ids, parent, timeoutMs) {
   return result;
 }
 
-function createPresenceReader(ctx, web, { friendsTimeoutMs = 1000, nameTimeoutMs = 1500 } = {}, cachedName) {
+function createPresenceReader(ctx, web, config = {}, resolveTitles = createTitleResolver(config)) {
+  const { friendsTimeoutMs = 1000, nameTimeoutMs = 1500 } = config;
+  const enrich = createRichPresenceResolver(ctx, config);
   if (!web) return null; // Preserve Community-only fixtures.
   return async (requested, signal, verified) => {
     const ids = [...new Set(requested)];
     const profiles = await selectedFriends(ctx, ids, signal, friendsTimeoutMs);
+    const unnamed = [...profiles.values()].filter(profile => profile.appId && !profile.gameName);
+    await Promise.all([resolveTitles(unnamed.map(profile => profile.appId), signal), enrich(profiles, signal)]);
     const missing = ids.filter(id => {
       const profile = profiles.get(id);
       if (!profile) return true;
       if (profile.status !== "in-game" || profile.gameName) return false;
-      if (profile.appId) profile.gameName = cachedName?.(profile.appId) || null;
+      if (profile.appId) profile.gameName = resolveTitles.cachedName(profile.appId);
       return !profile.gameName;
     });
     if (!missing.length) return profiles;
@@ -100,8 +109,7 @@ function createPresenceReader(ctx, web, { friendsTimeoutMs = 1000, nameTimeoutMs
           other.gameId === live.gameId && other.gameName) {
         live.gameName = other.gameName;
       } else {
-        // Store localization still runs at card/notification render time.
-        live.gameName = live.isNonSteam ? NON_STEAM_GAME_LABEL : live.appId ? `AppID ${live.appId}` : "Steam 游戏";
+        live.gameName = live.isNonSteam ? NON_STEAM_GAME_LABEL : "一款 Steam 游戏";
         live.unnamed = true;
       }
     }

@@ -47,7 +47,10 @@ function displayInfo(titles, appId, original, nonSteam) {
 }
 
 function displayName(titles, appId, original, nonSteam) {
-  return displayInfo(titles, appId, original, nonSteam)?.name || original;
+  const info = displayInfo(titles, appId, original, nonSteam);
+  // Old polling snapshots may contain the former synthetic AppID label.
+  const unnamed = !nonSteam && appId && (original === "一款 Steam 游戏" || original?.toLowerCase() === `appid ${appId}`);
+  return info?.name || (unnamed ? info?.storeName || "一款 Steam 游戏" : original);
 }
 
 function displayCapsule(titles, appId, original, nonSteam) {
@@ -89,7 +92,9 @@ function storeInfo(id, raw) {
   const localized = /\p{Script=Han}/u.test(name) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name);
   const title = localized ? name : aliases.get(id);
   const capsule = storeCapsule(id, data);
-  return title || capsule ? { name: title, capsule } : null;
+  // An untranslated store title can fill a blank, but must never replace
+  // an already known name from the client.
+  return { name: title, storeName: name, capsule };
 }
 
 function createTitleResolver({ fetchStore = defaultFetchText, now = Date.now, titleTimeoutMs = 3500 } = {}) {
@@ -153,7 +158,8 @@ function createTitleResolver({ fetchStore = defaultFetchText, now = Date.now, ti
   // Only ID-verified store titles. Never use another player's game text.
   resolveTitles.cachedName = id => {
     const hit = cache.get(id);
-    return verified.get(id)?.name || (hit && hit.expires > now() ? hit.info?.name : null);
+    const info = verified.get(id) || (hit && hit.expires > now() ? hit.info : null);
+    return info?.name || info?.storeName || null;
   };
   return resolveTitles;
 }
@@ -174,12 +180,12 @@ async function boundedBatch(items, limit, timeoutMs, parent, worker) {
   }
 }
 
-async function localizedCovers(urls, imageCache, parent, timeoutMs = 3000) {
+async function localizedCovers(urls, imageCache, parent, timeoutMs = 3000, concurrency = CONCURRENCY) {
   const covers = new Map();
   const unique = [...new Set(urls.filter(Boolean))];
   // The existing cache hashes the whole URL. A fresh English capsule must
   // never suppress a request for a different localized Steam asset.
-  await boundedBatch(unique, CONCURRENCY, timeoutMs, parent, async (url, signal, stopped) => {
+  await boundedBatch(unique, concurrency, timeoutMs, parent, async (url, signal, stopped) => {
     try {
       const image = await Promise.race([
         imageCache.getGameCapsuleDataUri(url, { signal, fallback: null }), stopped,
@@ -193,4 +199,4 @@ async function localizedCovers(urls, imageCache, parent, timeoutMs = 3000) {
   return covers;
 }
 
-module.exports = { createTitleResolver, displayEvent, displayName, displayCapsule, localizedCovers };
+module.exports = { boundedBatch, createTitleResolver, displayEvent, displayName, displayCapsule, localizedCovers };

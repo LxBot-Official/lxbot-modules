@@ -1,7 +1,9 @@
 "use strict";
 
 const { installPolling, isUsableProfile } = require("./poll.cjs");
-const { createSummaryReader } = require("./player_summaries.cjs");
+const { accountKey, accountIndex, accountsFor, altsFor, countUnit, chooseAlt } = require("./accounts.cjs");
+const { createLibraryEstimator } = require("./library_value.cjs");
+const { cleanText, createSummaryReader } = require("./player_summaries.cjs");
 const { createPresenceReader } = require("./presence.cjs");
 const { h } = require("@lxbot/plugin-sdk");
 const { createTitleResolver, displayEvent, displayName, displayCapsule, localizedCovers } = require("./game_titles.cjs");
@@ -23,10 +25,12 @@ const {
   DEFAULT_GAME_CAPSULE_DATA_URI,
   NON_STEAM_CAPSULE_DATA_URI,
   createImageCache,
+  detectImageMime,
 } = require("./image_cache.cjs");
 const {
   MAX_RENDER_FILES,
   renderStatusCard,
+  renderValueCard,
   renderNotifyCard,
   saveRenderedPng,
 } = require("./render_card.cjs");
@@ -45,6 +49,9 @@ const LIST_PAGE_SIZE = Math.min(8, LIST_MAX_LINES - 1);
 
 const LIST_CMDS = new Set(["list", "ls", "列表", "全部", "all"]);
 const BIND_CMDS = new Set(["绑定", "bind", "add", "set", "记录", "登记"]);
+const BIND_ALT_CMDS = new Set(["绑定小号", "bindalt", "alt"]);
+const UNBIND_ALT_CMDS = new Set(["解绑小号", "unbindalt"]);
+const VALUE_CMDS = new Set(["估价", "value", "worth"]);
 const FIND_CMDS = new Set(["查", "find", "search", "get", "查询"]);
 const UNBIND_CMDS = new Set(["解绑", "unbind", "del", "delete", "remove", "删除"]);
 const STATUS_CMDS = new Set(["状态", "status", "info", "视奸", "在玩"]);
@@ -55,18 +62,19 @@ const WATCH_ON_TOKENS = new Set(["开", "开启", "on", "enable", "start", "1", 
 const WATCH_OFF_TOKENS = new Set(["关", "关闭", "off", "disable", "stop", "0", "false"]);
 
 const HELP_TEXT = [
-  "🎮 Steam 好友码与状态插件用法：",
-  "• /steam 或 /steam 列表 [页码] — 查看状态，点击昵称打开 Steam 好友短链（s.team/p/）",
-  "• 发起人可点按钮翻页，也可发送 /steam 列表 2 跳页",
-  "• /steam 绑定 <好友码/ID64/主页链接> [备注] — 绑定或更新",
-  "• /steam <好友码/ID64/主页链接> [备注] — 快捷绑定",
-  "• /steam 查 <关键词或@某人> — 查询数字好友码、SteamID64、主页和状态",
-  "• /steam 状态 [关键词/@某人] — 查看群友实时 Steam 状态卡片",
+  "🎮 Steam 好友码与状态",
+  "• /steam 或 /steam 列表 [页码] — 好友短链（s.team/p/），发起人可翻页",
+  "• /steam 绑定 <好友码/ID64/主页链接> [备注] — 主号（bind）",
+  "• /steam <好友码> [备注] — 快捷绑主号",
+  "• /steam 绑定小号 <好友码> [备注] — 支持多个，同码更新（bindalt、alt）",
+  "• /steam 解绑 — 仅删除主号（unbind）",
+  "• /steam 解绑小号 [好友码] — 仅一个可省略号码（unbindalt）",
+  "• /steam 查 <关键词或@某人> — 数字好友码、ID64 和状态",
+  "• /steam 状态 [关键词/@某人] — 实时状态卡片",
   "• /steam 播报 开|关 — 每 30 秒检查一次，退出由下一轮确认",
-  "• /steam 解绑 — 删除自己的绑定记录",
-  "• /steam 帮助 — 显示本帮助",
-  "只查群内登记的账号，无需添加好友。资料和游戏状态以 Steam 可见范围为准。",
-  "支持别名：/好友码、/steamid；备注限 40 字。",
+  "• /steam 估价 [小号/alt/@某人/好友码/SteamID64] — 国区估价（value、worth），默认自己主号，多小号请用好友码",
+  "• /steam 帮助（help）",
+  "别名 /好友码、/steamid。备注限 40 字。仅限 Steam 可见信息。",
 ].join("\n");
 
 const INVALID_ID_TEXT = [
@@ -229,14 +237,14 @@ function formatListRow(record, index, limit, withStatus) {
   return { record, text: `${prefix}${link(name)}${note}${suffix}`, reserve };
 }
 
-function listHeader(count, page, pages) {
-  return `🎮 本群 Steam 好友短链（共 ${count} 人）· 第 ${page}/${pages} 页`;
+function listHeader(count, page, pages, unit) {
+  return `🎮 本群 Steam 好友短链（共 ${count} ${unit}）· 第 ${page}/${pages} 页`;
 }
 
 // Reserve the widest possible page numbers and status before fetching. Changes
 // in online state must not shift a name across pages between two clicks.
 function listPages(list, withStatus) {
-  const budget = LIST_MAX_LENGTH - listHeader(list.length, list.length, list.length).length;
+  const budget = LIST_MAX_LENGTH - listHeader(list.length, list.length, list.length, countUnit(list)).length;
   const pages = [[]];
   let used = 0;
   for (const [i, record] of list.entries()) {
@@ -329,7 +337,7 @@ function formatStatusEntry(record, profile) {
   const label = formatDisplayLabel(record, profile?.steamName);
   const status = profile?.status || "error";
   if (status === "in-game") {
-    return `🎮 ${label} — 正在玩 ${resolveInGameName(profile)}`;
+    return `🎮 ${label} — 正在玩 ${resolveInGameName(profile)}${profile.richText ? ` · ${profile.richText}` : ""}`;
   }
   if (status === "online") {
     return `🟢 ${label} — 在线`;
@@ -354,7 +362,7 @@ function formatStatusList(items) {
   }
 
   const lines = [
-    `👀 本群 Steam 实时状态（共 ${sorted.length} 人｜游玩 ${inGameCount}｜在线 ${onlineCount}）`,
+    `👀 本群 Steam 实时状态（共 ${sorted.length} ${countUnit(sorted.map(item => item.record))}｜游玩 ${inGameCount}｜在线 ${onlineCount}）`,
   ];
   for (const item of sorted) {
     lines.push(formatStatusEntry(item.record, item.profile));
@@ -365,8 +373,9 @@ function formatStatusList(items) {
 function formatNotifyEvent(event) {
   const { groupName, steamName, kind, gameName, prevGame, duration } = event;
   const label = formatDisplayLabel({ displayName: groupName }, steamName);
-  if (kind === "start") return `🎮 ${label} 开始玩 ${gameName} 了`;
-  if (kind === "switch") return `🎮 ${label} 玩了 ${duration} ${prevGame} 后，开始玩 ${gameName} 了`;
+  const detail = event.richText ? ` · ${event.richText}` : "";
+  if (kind === "start") return `🎮 ${label} 开始玩 ${gameName} 了${detail}`;
+  if (kind === "switch") return `🎮 ${label} 玩了 ${duration} ${prevGame} 后，开始玩 ${gameName} 了${detail}`;
   return `💤 ${label} 不玩 ${prevGame} 了（本次游玩 ${duration}）`;
 }
 
@@ -377,15 +386,15 @@ function gameAppId(game) {
   return game.appId === undefined ? appIdFromUrl(game.gameImageUrl) : normalizeAppId(game.appId);
 }
 
-function computePollTransitions(records, profilesByUserId, prevSnapshots, nowMs, titles = new Map()) {
+function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs, titles = new Map()) {
   const nextSnapshots = {};
   const events = [];
   const isoNow = new Date(nowMs).toISOString();
 
   for (const record of records) {
-    const uid = record.userId;
+    const uid = accountKey(record);
     const prev = prevSnapshots?.[uid]?.steamId64 === record.steamId64 ? prevSnapshots[uid] : null;
-    const profile = profilesByUserId.get(uid);
+    const profile = profilesByAccount.get(uid);
 
     // Transient fetch failure: preserve previous snapshot and never emit false alerts.
     if (!isUsableProfile(profile, record.steamId64)) {
@@ -454,7 +463,7 @@ function computePollTransitions(records, profilesByUserId, prevSnapshots, nowMs,
     const sameGame = source.gameId && prev.gameId ? source.gameId === prev.gameId :
       appId && prevAppId ? appId === prevAppId :
       (prevGame && currGame && (migration || prevGame === currGame));
-    if (sameGame && profile.unnamed && ((appId && prevAppId === appId) ||
+    if (sameGame && profile.unnamed && prevGame && prevGame.toLowerCase() !== `appid ${appId}` && ((appId && prevAppId === appId) ||
         (source.gameId && prev.gameId === source.gameId))) currGame = prevGame;
 
     // On a service outage Web API may still show a game just closed or
@@ -484,11 +493,13 @@ function computePollTransitions(records, profilesByUserId, prevSnapshots, nowMs,
     if (!prevGame && currGame) {
       events.push({
         kind: "start",
-        userId: uid,
+        userId: record.userId,
+        accountKey: uid,
         groupName,
         steamName,
         onlineState: currStatus,
         gameName: currGame,
+        ...(profile.richText && { richText: profile.richText }),
         gameId: source.gameId,
         appId,
         prevGame: null,
@@ -503,11 +514,13 @@ function computePollTransitions(records, profilesByUserId, prevSnapshots, nowMs,
       const duration = formatDuration(startedAt - startTs);
       events.push({
         kind: "switch",
-        userId: uid,
+        userId: record.userId,
+        accountKey: uid,
         groupName,
         steamName,
         onlineState: currStatus,
         gameName: currGame,
+        ...(profile.richText && { richText: profile.richText }),
         gameId: source.gameId,
         appId,
         prevGame,
@@ -526,7 +539,8 @@ function computePollTransitions(records, profilesByUserId, prevSnapshots, nowMs,
       const duration = formatDuration(end - startTs);
       events.push({
         kind: "stop",
-        userId: uid,
+        userId: record.userId,
+        accountKey: uid,
         groupName,
         steamName,
         onlineState: currStatus,
@@ -637,6 +651,7 @@ function apply(ctx, config = {}) {
   const nowFn = typeof config.now === "function" ? config.now : () => Date.now();
   const statusCardRenderer =
     typeof config.renderStatusCard === "function" ? config.renderStatusCard : renderStatusCard;
+  const valueCardRenderer = config.renderValueCard || renderValueCard;
   const notifyCardRenderer =
     typeof config.renderNotifyCard === "function" ? config.renderNotifyCard : renderNotifyCard;
 
@@ -645,8 +660,13 @@ function apply(ctx, config = {}) {
     titleTimeoutMs: config.titleTimeoutMs,
     now: nowFn,
   });
+  const estimateLibrary = createLibraryEstimator(ctx, {
+    now: nowFn, getPaths, formatDuration, fetchPrices: config.fetchPrices,
+    fetchStoreItems: config.fetchStoreItems, storeItemsTimeoutMs: config.storeItemsTimeoutMs,
+    priceDelayMs: config.priceDelayMs, priceTimeoutMs: config.priceTimeoutMs,
+  });
   const web = createSummaryReader(config);
-  const summaries = createPresenceReader(ctx, web, config, resolveTitles.cachedName);
+  const summaries = createPresenceReader(ctx, web, config, resolveTitles);
   const fetcher = createProfileFetcher({
     fetchProfile: config.fetchProfile,
     fetchHtml: config.fetchHtml,
@@ -674,9 +694,12 @@ function apply(ctx, config = {}) {
   // A slow transport or render must not disclose a former binding. Polls
   // perform their own locked revalidation immediately before delivery.
   function stillBound(records) {
-    const current = loadRecords(getPaths().dataPath).records;
-    return records.every(rec => current[rec.userId]?.steamId64 === rec.steamId64 &&
-      current[rec.userId].updatedAt === rec.updatedAt);
+    const current = accountIndex(loadRecords(getPaths().dataPath));
+    return records.every(rec => {
+      const live = current[accountKey(rec)];
+      return live?.steamId64 === rec.steamId64 && live.updatedAt === rec.updatedAt &&
+        live.displayName === rec.displayName;
+    });
   }
 
   async function readSummaries(records, signal) {
@@ -695,7 +718,7 @@ function apply(ctx, config = {}) {
   async function buildList(session, requested, fromButton) {
     const { dataPath } = getPaths();
     const store = loadRecords(dataPath);
-    const list = sortRecordsForList(store.records);
+    const list = sortRecordsForList(accountIndex(store));
     if (list.length === 0) {
       return { content: "本群还没有人登记 Steam 好友码～\n发送 /steam 绑定 <好友码> [备注] 或直接 /steam <好友码> [备注] 即可登记。" };
     }
@@ -708,7 +731,7 @@ function apply(ctx, config = {}) {
     const pageRecords = rows.map(row => row.record);
     const profiles = await readSummaries(pageRecords, session.signal);
     if (!stillBound(pageRecords)) return { content: BINDING_CHANGED };
-    const text = formatListPage(listHeader(list.length, page, pages), rows, profiles);
+    const text = formatListPage(listHeader(list.length, page, pages, countUnit(list)), rows, profiles);
     const userId = session.userId;
     if (pages === 1 || !userId) return { content: text, page };
     const options = { userId, payload: { userId, page, pages } };
@@ -768,10 +791,10 @@ function apply(ctx, config = {}) {
     }
   });
 
-  async function handleBind(session, rawToken, rawNote) {
+  async function handleBind(session, rawToken, rawNote, isAlt = false) {
     const idToken = String(rawToken ?? "").trim();
     if (!idToken) {
-      return "请提供好友码、17 位 SteamID64 或主页链接，例如：\n/steam 绑定 123456789 喜欢玩CS2";
+      return `请提供好友码、17 位 SteamID64 或主页链接，例如\n/steam ${isAlt ? "绑定小号" : "绑定"} 123456789 喜欢玩CS2`;
     }
 
     const note = normalizeNote(rawNote);
@@ -814,69 +837,72 @@ function apply(ctx, config = {}) {
     }
     const displayName = getSenderDisplayName(session);
     const { dataPath, statePath } = getPaths();
-    const lines = await withStoreLock(statePath, session.signal, () => {
+    const result = await withStoreLock(statePath, session.signal, () => {
       const store = loadRecords(dataPath);
-      const prevRecord = store.records[userId] || null;
-      const isUpdate = Boolean(prevRecord);
-
+      const main = store.records[userId];
+      const alts = altsFor(store, userId);
+      const index = alts.findIndex(alt => alt.steamId64 === parsed.steamId64);
+      if (isAlt && main?.steamId64 === parsed.steamId64) return "这个账号已是你的主号，不能重复登记为小号。";
+      if (!isAlt && index !== -1) return "这个账号已是你的小号。如需改为主号，请先解绑该小号。";
       const record = {
-        userId,
-        displayName,
-        friendCode: parsed.friendCode,
-        steamId64: parsed.steamId64,
-        note,
-        updatedAt: new Date(nowFn()).toISOString(),
+        userId, displayName, friendCode: parsed.friendCode, steamId64: parsed.steamId64,
+        note, updatedAt: new Date(nowFn()).toISOString(),
       };
-      store.records[userId] = record;
+      if (isAlt) {
+        alts[index === -1 ? alts.length : index] = record;
+        store.alts[userId] = alts;
+      } else {
+        store.records[userId] = record;
+      }
       saveRecords(dataPath, store);
-
-      // If the user switched to a different Steam account, clear their old poll snapshot
-      // so the next poll establishes a fresh baseline without false broadcast.
-      if (prevRecord && prevRecord.steamId64 !== parsed.steamId64) {
-        try {
-          const state = loadState(statePath);
-          if (state.snapshots[userId]) {
-            delete state.snapshots[userId];
-            saveState(statePath, state);
-          }
-        } catch (err) {
-          logger.warn("failed to reset snapshot on steamId change:", err);
-        }
-      }
-
-      const header = isUpdate ? "✅ 已更新 Steam 好友码" : "✅ 已绑定 Steam 好友码";
-      const lines = [
-        header,
-        `群友：${record.displayName}`,
-        `好友码：${record.friendCode}`,
-        `SteamID64：${record.steamId64}`,
-      ];
-      if (record.note) {
-        lines.push(`备注：${record.note}`);
-      }
-      return lines;
+      const key = accountKey({ ...record, isAlt });
+      const updated = isAlt ? index !== -1 : Boolean(main);
+      if (!updated || (!isAlt && main.steamId64 !== parsed.steamId64)) resetSnapshot(statePath, key);
+      return { record: accountIndex(store)[key], updated };
     });
+    if (typeof result === "string") return result;
+    const { record, updated } = result;
+    const lines = [
+      `✅ 已${updated ? "更新" : "绑定"} Steam 好友码`,
+      `群友：${record.displayName}`,
+      `好友码：${record.friendCode}`,
+      `SteamID64：${record.steamId64}`,
+    ];
+    if (record.note) lines.push(`备注：${record.note}`);
     if (checked) {
       const profiles = await summaries([parsed.steamId64], session.signal, verified);
       session.signal.throwIfAborted();
-      if (loadRecords(dataPath).records[userId]?.steamId64 !== parsed.steamId64) return BINDING_CHANGED;
+      if (!stillBound([record])) return BINDING_CHANGED;
       lines.push(summaryLine(profiles.get(parsed.steamId64)));
     }
     lines.push(`主页：${parsed.profileUrl}`);
     return lines.join("\n");
   }
 
+  // Called with the store lock held. Never reset a sibling account's timer.
+  function resetSnapshot(statePath, key) {
+    try {
+      const state = loadState(statePath);
+      if (state.snapshots[key]) {
+        delete state.snapshots[key];
+        saveState(statePath, state);
+      }
+    } catch (err) {
+      logger.warn("failed to reset Steam snapshot:", err);
+    }
+  }
+
   async function handleFind(session, rawKeyword) {
     const { dataPath } = getPaths();
-    const store = loadRecords(dataPath);
+    const index = accountIndex(loadRecords(dataPath));
     const nonSelfMentions = getNonSelfMentions(session);
 
     if (nonSelfMentions.length > 0) {
       const found = [];
       const missing = [];
       for (const m of nonSelfMentions) {
-        const rec = store.records[m.userId];
-        if (rec) found.push(rec);
+        const rows = accountsFor(index, m.userId);
+        if (rows.length) found.push(...rows);
         else missing.push(m.label);
       }
       if (found.length === 0) {
@@ -893,9 +919,9 @@ function apply(ctx, config = {}) {
     const keyword = String(rawKeyword ?? "").trim();
     if (!keyword) {
       if (session?.replyTo?.senderUserId && !session.replyTo.self) {
-        const rec = store.records[String(session.replyTo.senderUserId)];
-        if (rec) {
-          return `🔍 查询结果\n${(await details([rec], session))[0]}`;
+        const rows = accountsFor(index, String(session.replyTo.senderUserId));
+        if (rows.length) {
+          return `🔍 查询结果\n${(await details(rows, session)).join("\n")}`;
         }
         const replyName =
           session.replyTo.senderMemberNickname ||
@@ -906,7 +932,7 @@ function apply(ctx, config = {}) {
       return "请提供要查询的关键词或 @某人，例如：/steam 查 昵称";
     }
 
-    const matched = filterRecordsByQuery(store.records, keyword);
+    const matched = filterRecordsByQuery(index, keyword);
     if (matched.length === 0) {
       return `未找到与「${keyword}」相关的 Steam 好友码记录。`;
     }
@@ -916,40 +942,104 @@ function apply(ctx, config = {}) {
     return lines.join("\n");
   }
 
-  async function handleUnbind(session) {
+  async function handleUnbind(session, isAlt = false, token = "") {
     const userId = String(session?.userId || session?.sender?.userId || "").trim();
-    if (!userId) {
-      return "无法识别当前用户信息，解绑失败。";
-    }
+    if (!userId) return "无法识别当前用户信息，解绑失败。";
+    const id = token && parseSteamIdentifier(token);
+    if (isAlt && token && !id?.steamId64) return "请使用 /steam 解绑小号 [好友码]。";
     const { dataPath, statePath } = getPaths();
     return withStoreLock(statePath, session.signal, () => {
       const store = loadRecords(dataPath);
-      const existing = store.records[userId];
-      if (!existing) {
-        return "你还没有绑定 Steam 好友码。";
+      const alts = altsFor(store, userId);
+      let existing;
+      if (isAlt) {
+        if (!alts.length || (!token && alts.length > 1)) return chooseAlt(alts, "解绑小号");
+        const index = token ? alts.findIndex(alt => alt.steamId64 === id.steamId64) : 0;
+        if (index < 0) return "没有找到你绑定的这个小号，未更改绑定。";
+        [existing] = alts.splice(index, 1);
+        if (!alts.length) delete store.alts[userId];
+      } else {
+        existing = store.records[userId];
+        if (!existing) return alts.length ? "你还没有绑定主号。解绑小号请用 /steam 解绑小号 [好友码]。" : "你还没有绑定 Steam 好友码。";
+        delete store.records[userId];
       }
-      delete store.records[userId];
       saveRecords(dataPath, store);
-
-      try {
-        const state = loadState(statePath);
-        if (state.snapshots[userId]) {
-          delete state.snapshots[userId];
-          saveState(statePath, state);
-        }
-      } catch (err) {
-        logger.warn("failed to clean snapshot on unbind:", err);
-      }
-
-      return `已解绑你的 Steam 好友码（原好友码：${existing.friendCode}）。`;
+      resetSnapshot(statePath, accountKey({ ...existing, isAlt }));
+      const kind = isAlt ? "小号" : alts.length ? "主号" : "好友码";
+      return `已解绑你的 Steam ${kind}（原好友码：${existing.friendCode}）。`;
     });
+  }
+
+  async function valueProfile(steamId64, parent) {
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(2200)]);
+    const result = {};
+    try {
+      const profiles = await bounded(() => readSummaries([{ steamId64 }], signal), signal);
+      const profile = profiles.get(steamId64);
+      if (profile?.ok && profile.steamId64 === steamId64) {
+        result.steamName = profile.steamName;
+        if (profile.avatarUrl) result.avatarDataUri = await bounded(() => imageCache.getAvatarDataUri(profile.avatarUrl, { signal }), signal);
+      }
+    } catch { parent.throwIfAborted(); }
+    return result;
+  }
+
+  async function handleValue(session, input) {
+    const mentions = getNonSelfMentions(session);
+    if (mentions.length > 1) return "一次只能估算一个游戏库，请只 @ 一位群友。";
+    const index = accountIndex(loadRecords(getPaths().dataPath));
+    const userId = mentions[0]?.userId || session.userId;
+    let record, parsed;
+    if (mentions.length || !input) {
+      record = index[userId];
+      if (!record) return mentions.length ? "这位群友还没有绑定主号，可用好友码估价。" :
+        "你还没有绑定主号。可用 /steam 绑定 <好友码>，或直接 /steam 估价 <好友码>。";
+    } else if (/^(小号|alt)$/i.test(input)) {
+      const alts = accountsFor(index, userId).filter(rec => rec.isAlt);
+      if (alts.length !== 1) return chooseAlt(alts, "估价");
+      record = alts[0];
+    } else {
+      parsed = /^\d+$/.test(input) && parseSteamIdentifier(input);
+      if (!parsed?.steamId64) return "请使用 /steam 估价 [小号/alt/@某人/好友码/SteamID64]。";
+      // Direct lookups can identify the caller's own alt, never another member's binding.
+      record = accountsFor(index, session.userId).find(rec => rec.steamId64 === parsed.steamId64);
+    }
+    const { steamId64, friendCode } = record || parsed;
+    const valid = () => !record || stillBound([record]);
+    const report = await estimateLibrary(steamId64, session.signal);
+    if (!valid()) return BINDING_CHANGED;
+    if (typeof report === "string") return report;
+    try {
+      const games = [...new Set([...report.expensive, ...report.longest])];
+      const [profile, covers] = await Promise.all([
+        valueProfile(steamId64, session.signal),
+        localizedCovers(games.map(g => g.capsule), imageCache, session.signal, config.coverTimeoutMs ?? 3200, 5),
+      ]);
+      session.signal.throwIfAborted();
+      if (!valid()) return BINDING_CHANGED;
+      for (const game of games) game.gameImageDataUri = covers.get(game.capsule);
+      const accountLabel = record ? record.accountLabel || "主号" : "";
+      const groupName = record?.accountLabel ? record.displayName.slice(`【${accountLabel}】`.length) : record?.displayName;
+      const data = { ...report, ...profile, accountLabel, groupName: cleanText(groupName, 128), friendCode, nowMs: nowFn() };
+      const signal = AbortSignal.any([session.signal, AbortSignal.timeout(config.valueRenderTimeoutMs ?? 10_000)]);
+      const result = await bounded(() => valueCardRenderer(data, { signal }), signal);
+      session.signal.throwIfAborted();
+      if (!valid()) return BINDING_CHANGED;
+      if (detectImageMime(result?.png) !== "image/png" || result.png.length < 45 ||
+          result.png.subarray(-8, -4).toString("ascii") !== "IEND") throw new Error("Invalid value card");
+      const file = saveRenderedPng(getPaths().rendersDir, "value", result.png, maxRenderFiles);
+      return h.image(file, "Steam 游戏库估价");
+    } catch {
+      session.signal.throwIfAborted();
+      return valid() ? "Steam 估价图片生成失败，请稍后再试。" : BINDING_CHANGED;
+    }
   }
 
   async function buildStatusRenderItems(sortedEntries, prevSnapshots, signal) {
     const covers = await localizedCovers(sortedEntries.map(entry => entry.capsule), imageCache, signal, config.coverTimeoutMs);
     return mapWithConcurrency(sortedEntries, DEFAULT_IMAGE_CONCURRENCY, async ({ record, profile, capsule }) => {
       const status = profile?.status || "error";
-      const snapshot = prevSnapshots?.[record.userId];
+      const snapshot = prevSnapshots?.[accountKey(record)];
       const prevSnap = snapshot?.steamId64 === record.steamId64 ? snapshot : null;
       const avatarUrl = profile?.avatarUrl || prevSnap?.avatarUrl || null;
       const isNonSteam = status === "in-game" ? Boolean(profile?.isNonSteam) : false;
@@ -973,10 +1063,12 @@ function apply(ctx, config = {}) {
 
       return {
         userId: record.userId,
+        accountLabel: record.accountLabel,
         groupName: String(record.displayName || record.userId || "群友").trim(),
         steamName: String(profile?.steamName || prevSnap?.steamName || "").trim(),
         status,
         gameName,
+        ...(status === "in-game" && profile.richText && { richText: profile.richText }),
         isNonSteam,
         avatarDataUri,
         gameImageDataUri,
@@ -1011,8 +1103,8 @@ function apply(ctx, config = {}) {
 
   async function handleStatus(session, rawFilter) {
     const { dataPath, statePath, rendersDir } = getPaths();
-    const store = loadRecords(dataPath);
-    const allRecords = sortRecordsForList(store.records);
+    const index = accountIndex(loadRecords(dataPath));
+    const allRecords = sortRecordsForList(index);
     if (allRecords.length === 0) {
       return "本群还没有人绑定 Steam 好友码，先发送 /steam 绑定 <好友码> 登记吧！";
     }
@@ -1023,16 +1115,16 @@ function apply(ctx, config = {}) {
     const filterText = String(rawFilter ?? "").trim();
 
     if (nonSelfMentions.length > 0) {
-      targetRecords = nonSelfMentions.map((m) => store.records[m.userId]).filter(Boolean);
+      targetRecords = nonSelfMentions.flatMap(m => accountsFor(index, m.userId));
       if (targetRecords.length === 0) {
         return `未找到 ${nonSelfMentions.map((m) => m.label).join("、")} 的 Steam 绑定记录。`;
       }
       filterLabel =
         targetRecords.length === 1
           ? targetRecords[0].displayName
-          : `筛选 ${targetRecords.length} 人`;
+          : `筛选 ${targetRecords.length} ${countUnit(targetRecords)}`;
     } else if (filterText) {
-      targetRecords = filterRecordsByQuery(store.records, filterText);
+      targetRecords = filterRecordsByQuery(index, filterText);
       if (targetRecords.length === 0) {
         return `未找到与「${filterText}」相关的 Steam 绑定记录。`;
       }
@@ -1139,20 +1231,20 @@ function apply(ctx, config = {}) {
       ? `${pollIntervalMs / 60_000} 分钟` : `${Math.max(1, Math.round(pollIntervalMs / 1000))} 秒`;
     if (!mode) {
       const state = loadState(statePath);
-      const count = Object.keys(loadRecords(dataPath).records).length;
+      const accounts = Object.values(accountIndex(loadRecords(dataPath)));
       const statusText = state.watchEnabled ? "已开启" : "已关闭";
       const last = state.poll.history?.at(-1);
       const summary = last && state.watchEnabled
-        ? `\n最近一轮于 ${new Date(last.at + 8 * 3600_000).toISOString().slice(11, 19)} 开始，${last.result === "running" ? "正在检查" : `成功获取 ${last.ok}/${last.total} 人`}。`
+        ? `\n最近一轮于 ${new Date(last.at + 8 * 3600_000).toISOString().slice(11, 19)} 开始，${last.result === "running" ? "正在检查" : `成功获取 ${last.ok}/${last.total} ${countUnit(accounts)}`}。`
         : "";
-      return `Steam 游戏状态播报当前：${statusText}（已绑定 ${count} 人，轮询间隔 ${interval}）。${summary}\n发送 /steam 播报 开 或 /steam 播报 关 切换。`;
+      return `Steam 游戏状态播报当前：${statusText}（已绑定 ${accounts.length} ${countUnit(accounts)}，轮询间隔 ${interval}）。${summary}\n发送 /steam 播报 开 或 /steam 播报 关 切换。`;
     }
     if (WATCH_ON_TOKENS.has(mode)) {
       const { changed, scheduled } = await watch.setEnabled(true, session.signal);
       if (!scheduled) return "播报设置已保存，但定时任务安排失败，请稍后重试 /steam 播报 开。";
       if (!changed) return `Steam 状态播报已处于开启状态（每 ${interval} 检查一次）。`;
-      const count = Object.keys(loadRecords(dataPath).records).length;
-      const hint = count ? "" : "\n提示：当前尚无人绑定好友码，绑定后会自动纳入监控。";
+      const accounts = Object.values(accountIndex(loadRecords(dataPath)));
+      const hint = accounts.length ? "" : "\n提示：当前尚无人绑定好友码，绑定后会自动纳入监控。";
       return `✅ 已开启 Steam 状态播报（每 ${interval} 检查一次，首轮仅记录基线状态，不误报）。${hint}`;
     }
     if (WATCH_OFF_TOKENS.has(mode)) {
@@ -1165,7 +1257,7 @@ function apply(ctx, config = {}) {
   ctx
     .command("steam [input:text]", "Steam好友码记录与查询", { permission: "all" })
     .alias("好友码", "steamid")
-    .usage("/steam [绑定|列表|查|状态|播报|解绑|帮助]")
+    .usage("/steam [绑定|绑定小号|列表|查|状态|播报|估价|解绑|解绑小号|帮助]")
     .action(async ({ session, rest }) => {
       const raw = String(rest ?? "").trim();
       const { first, rest: afterFirst } = splitFirstToken(raw);
@@ -1191,10 +1283,13 @@ function apply(ctx, config = {}) {
         return HELP_TEXT;
       }
 
-      if (BIND_CMDS.has(lowerFirst)) {
+      if (BIND_CMDS.has(lowerFirst) || BIND_ALT_CMDS.has(lowerFirst)) {
         const { first: idToken, rest: noteText } = splitFirstToken(afterFirst);
-        return handleBind(session, idToken, noteText);
+        return handleBind(session, idToken, noteText, BIND_ALT_CMDS.has(lowerFirst));
       }
+
+      if (UNBIND_ALT_CMDS.has(lowerFirst)) return handleUnbind(session, true, afterFirst);
+      if (VALUE_CMDS.has(lowerFirst)) return handleValue(session, afterFirst);
 
       if (FIND_CMDS.has(lowerFirst)) {
         return handleFind(session, afterFirst);
