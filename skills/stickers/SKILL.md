@@ -9,6 +9,6 @@ description: '图片表情作为日常互动方式，在问候、玩笑、安慰
 
 发送前先读取本技能目录下的 `catalog.json`。其中的 `description` 记录了画面、配字与情绪倾向；请据此结合语境挑选，必要时可查看原图。文件名仅用于定位标识，不要按文件名推测含义。
 
-用 `send_message(path: ...)` 发送所选图片。`text` 与 `path` 不能在同一次调用中共用；若需图文搭配，先发文字，再单独调一次发图。图片位于 `/agent/current/global/skills/stickers/`；若被同名会话技能覆盖，以当前技能目录为准。
+用 `send_message(path: ...)` 发送所选图片；可单发图片，也可在同一次调用中同时传入 `text` 与 `path` 搭配发送。图片位于 `/agent/current/global/skills/stickers/`；若被同名会话技能覆盖，以当前技能目录为准。
 
 更新素材时需同步维护 `catalog.json` 与图片文件：各记录的 `file` 须相对于技能目录，描述基于实际画面而非文件名。动图须结合关键帧理解动作。

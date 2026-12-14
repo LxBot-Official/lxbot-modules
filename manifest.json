@@ -570,7 +570,7 @@
       ],
       "release": {
         "source": "home",
-        "revision": "94f32651a39359a4ed4332c94a52455f3311e57a0313eff51f1dcd9cb6886bdf",
+        "revision": "2eb9b9de30794fa3e227a281af33f373a283d7863afd2043b31c801f2bf33137",
         "version": "b732f7c504d6502e0cb013a88783d73ea435e3fcefb2b04a3c35d6ee09962568",
         "separate": [
           "SKILL.md",
@@ -638,7 +638,7 @@
       }
     },
     "skills/stickers": {
-      "version": "d0007ec6a41f5eb3a5acf50fe46f1ac9905c320b1470a3627a5ea061ba60fd92",
+      "version": "1043d7c44bfe65f3e2e02ce94d7da8bd7d61bd80ae4f2a0f244fc65400bb382b",
       "dependencies": [
         "Node.js 24",
         "catalog.json",
@@ -647,11 +647,11 @@
       ],
       "release": {
         "source": "home",
-        "revision": "0dcedaa268c45c9e9f30329597bf3e763242def365b051794d1cb6258c291f33",
-        "version": "d0007ec6a41f5eb3a5acf50fe46f1ac9905c320b1470a3627a5ea061ba60fd92"
+        "revision": "b367d338b307e90b8fadec43f74388f9a205b68555c9c5e5c0a20f2784d2fd17",
+        "version": "1043d7c44bfe65f3e2e02ce94d7da8bd7d61bd80ae4f2a0f244fc65400bb382b"
       },
       "files": {
-        "SKILL.md": "52de158c1b1c0be4fab47de3e0c0ab4e58b70323"
+        "SKILL.md": "fde69d854391ed0a46856561b8cfd26b1eb76c5d"
       }
     }
   }
