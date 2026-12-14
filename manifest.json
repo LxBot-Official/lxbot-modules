@@ -3,14 +3,14 @@
   "modules": {
     "groups/atlas/mcp/maimai": {
       "version": "e8d8b66809e04399d312ebc141b9d4cef0094ec97f393d8733e287bc1f1f1034",
-      "files": {
-        "mcp.json": "448b4c3e64e1a05e63f2d7d297faf54a4cd5309f",
-        "server.mjs": "41fd8071085e2bfd16cee3fba6945ce5a811345a"
-      },
       "release": {
         "source": "home",
         "revision": "23382fd265cec41360acd8445b9230637469793563490e2a310583f277fda057",
         "version": "e8d8b66809e04399d312ebc141b9d4cef0094ec97f393d8733e287bc1f1f1034"
+      },
+      "files": {
+        "mcp.json": "448b4c3e64e1a05e63f2d7d297faf54a4cd5309f",
+        "server.mjs": "41fd8071085e2bfd16cee3fba6945ce5a811345a"
       }
     },
     "groups/atlas/plugins/currency": {
@@ -60,7 +60,7 @@
       }
     },
     "groups/atlas/plugins/image_tools": {
-      "version": "4fd9f974668ea5e535529e219cb9deda5c2768272ac4a30e6f1ac4996f67ae0f",
+      "version": "3e30ccf087ca9ad7a9f8caf0a67364f1f143ff516a6dbe3e30513fd9654b3a8a",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -70,14 +70,14 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "175ec578791830a8be94dba45716d808d3613d4b5472797589ad9d25d50208c4",
-        "version": "4fd9f974668ea5e535529e219cb9deda5c2768272ac4a30e6f1ac4996f67ae0f"
+        "revision": "3b4161ec0effd707e9d25f7e712fd483037bd239a8a7dc3bb1fd7115225979ed",
+        "version": "3e30ccf087ca9ad7a9f8caf0a67364f1f143ff516a6dbe3e30513fd9654b3a8a"
       },
       "files": {
         "catalog.cjs": "688972fcd275282deef4adf136770847f953273f",
         "effects.test.cjs": "37d49907a6c3a574ae77c18758bbdcb00e29d035",
         "geometry.cjs": "9e5702df8bfabb1c326dc7247d55071feb6d04a8",
-        "gif.cjs": "27a865cce533c3f906a30f9de4cf78197f704e01",
+        "gif.cjs": "9c9391c26da8caf3de71c42d07b2675056ffeefb",
         "help.cjs": "56b9ba19bc47749203277fc54fab7113c1be88e1",
         "help.png": "6a349989c0f6375ababdd985fd9b4f015330d93f",
         "main.cjs": "4221d3ecd437a4a9d8a9a50db4186317080420c0",
@@ -88,7 +88,7 @@
         "plugin.json": "9a5b88879871aaf1dffe2e2721a7aed70369322d",
         "render.cjs": "1deb4f3fc10b2d8eadb9a9c9b6960b1f242fafb0",
         "speed.cjs": "4235cfe06613a16686c9250a358151642579a702",
-        "speed.test.cjs": "8061b828bfcf12f52c3287a5b2d28148f4799b93",
+        "speed.test.cjs": "ce5331a6fa36c2f24596912d1c58337c333d279f",
         "styles.cjs": "04e2add74e4c2441de3330a24f8b3ebcb47fea96",
         "symmetry.cjs": "356a58a000515fc5ada2fb34c51f89d2cf13093a",
         "symmetry.test.cjs": "d385d0cc031be5795f5b32cb65e54a7e5bda8c7a",
