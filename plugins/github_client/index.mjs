@@ -3,34 +3,31 @@ import { rpc } from './rpc.mjs';
 const publicApi = 'https://api.github.com/repos';
 const gateway = process.env.LXBOT_SECRET_GATEWAY;
 
-async function readJson(url, { method = 'GET', body } = {}) {
+async function send(url, { method = 'GET', body, headers, responseType } = {}) {
+  const outgoing = new Headers(headers);
+  if (!outgoing.has('Accept')) outgoing.set('Accept', 'application/vnd.github+json');
+  if (!outgoing.has('User-Agent')) outgoing.set('User-Agent', 'lxbot-github');
+  if (body !== undefined && !outgoing.has('Content-Type'))
+    outgoing.set('Content-Type', body instanceof Uint8Array ? 'application/octet-stream' : 'application/json');
+  const json = outgoing.get('Content-Type')?.split(';')[0].trim().toLowerCase().endsWith('json');
   const response = await fetch(url, {
     method,
-    headers: {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'lxbot-github',
-      ...(body !== undefined && { 'Content-Type': 'application/json' }),
-    },
-    body: JSON.stringify(body),
+    headers: outgoing,
+    body: json ? JSON.stringify(body) : body,
     redirect: url.startsWith(publicApi + '/') ? 'follow' : 'manual',
     signal: AbortSignal.timeout(method === 'GET' ? 15000 : 60000),
   });
+  if (responseType === 'response') return response;
   if (!response.ok) {
     await response.body?.cancel();
     throw Object.assign(new Error(`GitHub HTTP ${response.status}`), { statusCode: response.status });
   }
-  if (response.status === 204) return null;
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of response.body) {
-    length += chunk.length;
-    if (length > 4 * 1024 * 1024) throw new Error('GitHub response exceeds 4 MiB');
-    chunks.push(chunk);
-  }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  const text = await response.text();
+  if (!text) return null;
+  return response.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text;
 }
 
-export function createClient(request = readJson, bridge = gateway) {
+export function createClient(request = send, bridge = gateway) {
   async function bound() {
     if (!bridge) return false;
     const { grants } = await request(`${bridge}/_grants`);
@@ -41,15 +38,9 @@ export function createClient(request = readJson, bridge = gateway) {
     return Boolean(grant);
   }
 
-  async function api(path, { method = 'GET', body } = {}) {
-    if (typeof path !== 'string' || !/^\/(?!\/)/.test(path) || /[\s\\#]/.test(path) ||
-        new URL(path, publicApi).href !== `https://api.github.com${path}`)
-      throw new TypeError('Expected a GitHub API path beginning with /');
-    if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method) ||
-        (method === 'GET' && body !== undefined))
-      throw new TypeError('Invalid GitHub method or body');
+  async function api(path, options) {
     if (!await bound()) throw new Error('GitHub account is not connected');
-    return request(`${bridge}/g/github${path}`, { method, body });
+    return request(`${bridge}/g/github${path}`, options);
   }
 
   async function status() {
@@ -60,8 +51,8 @@ export function createClient(request = readJson, bridge = gateway) {
   }
 
   const preview = rpc(
-    path => request(`https://api.github.com${path}`),
-    op => op.method === 'GET' && op.path.startsWith('/repos/{owner}/{repo}'),
+    (path, options) => request(`https://api.github.com${path}`, options),
+    op => op.method === 'GET' && /^\/repos\/[^/?]+\/[^/?]+(?:[/?]|$)/.test(op.path),
   );
   return { ...rpc(api), status, public: preview };
 }

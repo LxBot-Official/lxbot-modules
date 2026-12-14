@@ -1,6 +1,6 @@
 {
   "name": "github_client",
-  "description": "ctx.github.list('repos.') 搜索方法，describe('repos.get') 查看参数，await ctx.github.call('repos.get',{owner,repo}) 调用。路径参数平铺，查询用 query，请求体用 body。call('graphql',{query,variables}) 支持 GraphQL。status() 验证登录。群聊公开预览用 ctx.github.public.call 匿名读取仓库。详见 github 技能。",
+  "description": "ctx.github.call('GET /user') 或 call('PATCH /repos/{owner}/{repo}',{owner,repo,body}) 直接调用 GitHub REST，支持 query、headers 和原始 Response。也可用 list、describe 查命名方法，call('graphql',{query,variables}) 调用 GraphQL。status() 验证登录。群聊公开预览用 github.public.call 匿名读取仓库。详见 github 技能。",
   "entry": "index.mjs",
   "test": "test.mjs"
 }

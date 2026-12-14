@@ -8,7 +8,7 @@ function catalog() {
       method: 'POST',
       path: '/graphql',
       required: ['query'],
-      optional: ['variables', 'operationName'],
+      optional: ['variables', 'operationName', 'extensions'],
     };
   }
   return methods;
@@ -28,9 +28,13 @@ function segment(value) {
 
 export function rpc(api, allowed = () => true) {
   function describe(name) {
-    if (typeof name !== 'string' || !Object.hasOwn(catalog(), name) || !allowed(catalog()[name]))
-      throw Error('Unknown GitHub method');
-    return structuredClone(catalog()[name]);
+    if (typeof name !== 'string') throw Error('Unknown GitHub method');
+    const route = /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) (\/(?!\/)[^\s\\#]*)$/i.exec(name);
+    const op = route
+      ? { method: route[1].toUpperCase(), path: route[2] }
+      : Object.hasOwn(catalog(), name) && catalog()[name];
+    if (!op || !allowed(op)) throw Error('Unknown GitHub method');
+    return structuredClone(op);
   }
   return {
     list(filter = '') {
@@ -41,47 +45,45 @@ export function rpc(api, allowed = () => true) {
       const op = describe(name);
       if (!params || typeof params !== 'object' || Array.isArray(params))
         throw Error('Expected named arguments');
-      if (name === 'graphql') {
-        if (typeof params.query !== 'string' || !params.query.trim())
-          throw Error('Expected a GraphQL query');
-        for (const key of Object.keys(params))
-          if (!op.required.includes(key) && !op.optional.includes(key))
-            throw Error(`Unexpected parameter: ${key}`);
-        return api('/graphql', { method: 'POST', body: params });
+      const { headers, responseType, ...args } = params;
+      const options = { method: op.method };
+      if (op.contentTypes && args.body !== undefined) {
+        options.headers = new Headers(headers);
+        if (!options.headers.has('Content-Type')) options.headers.set('Content-Type', op.contentTypes[0]);
+      } else if (headers !== undefined) options.headers = headers;
+      if (responseType !== undefined) {
+        if (responseType !== 'response') throw Error('Expected responseType "response"');
+        options.responseType = responseType;
       }
-      const fields = new Set();
+      if (name === 'graphql') return api(op.path, { ...options, body: args });
+      const fields = new Set(['query', 'body']);
       const path = op.path.replace(/\{([^}]+)\}/g, (_, key) => {
         fields.add(key);
-        if (!Object.hasOwn(params, key)) throw Error(`Missing path parameter: ${key}`);
-        const value = params[key];
+        if (!Object.hasOwn(args, key)) throw Error(`Missing path parameter: ${key}`);
+        const value = args[key];
         return op.multi?.includes(key) && typeof value === 'string'
           ? value.split('/').map(segment).join('/')
           : segment(value);
       });
-      if (op.query) fields.add('query');
-      if (op.body) fields.add('body');
-      for (const key of Object.keys(params))
+      if (new URL(path, 'https://api.github.com').href !== `https://api.github.com${path}`)
+        throw Error('Invalid GitHub path');
+      for (const key of Object.keys(args))
         if (!fields.has(key)) throw Error(`Unexpected parameter: ${key}`);
-      const { query = {}, body } = params;
+      const { query = {}, body } = args;
+      if (body !== undefined && ['GET', 'HEAD'].includes(op.method))
+        throw Error(`Unexpected ${op.method} body`);
       if (!query || typeof query !== 'object' || Array.isArray(query))
         throw Error('Expected query object');
       const search = new URLSearchParams();
       for (const [key, value] of Object.entries(query)) {
-        if (!op.query?.includes(key)) throw Error(`Unknown query parameter: ${key}`);
         for (const item of Array.isArray(value) ? value : [value]) {
           if (!['string', 'boolean', 'number'].includes(typeof item))
             throw Error(`Invalid query parameter: ${key}`);
           search.append(key, String(item));
         }
       }
-      for (const key of op.requiredQuery ?? [])
-        if (!search.has(key)) throw Error(`Missing query parameter: ${key}`);
-      if (op.body?.required && body == null) throw Error('Missing body');
-      if (body != null)
-        for (const key of op.body?.requiredKeys ?? []) {
-          if (!Object.hasOwn(body, key)) throw Error(`Missing body field: ${key}`);
-        }
-      return api(path + (search.size ? `?${search}` : ''), { method: op.method, body });
+      const separator = path.includes('?') ? '&' : '?';
+      return api(path + (search.size ? `${separator}${search}` : ''), { ...options, body });
     },
   };
 }

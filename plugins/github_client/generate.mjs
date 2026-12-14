@@ -1,6 +1,9 @@
 import { writeFileSync } from 'node:fs';
 
-const revision = '0c949b6ae5e662b4f8bbb697f0a73bb543e400fc';
+const latest = await fetch('https://api.github.com/repos/github/rest-api-description/commits/main');
+if (!latest.ok) throw Error(`GitHub OpenAPI revision: ${latest.status}`);
+const { sha: revision } = await latest.json();
+if (!/^[0-9a-f]{40}$/.test(revision)) throw Error('Invalid OpenAPI revision');
 const base = `https://raw.githubusercontent.com/github/rest-api-description/${revision}`;
 async function download(path) {
   const response = await fetch(`${base}/${path}`);
@@ -20,21 +23,11 @@ const resolve = (value) =>
 const methods = {};
 for (const [path, operations] of Object.entries(spec.paths)) {
   for (const [verb, op] of Object.entries(operations)) {
-    if (!['get', 'post', 'put', 'patch', 'delete'].includes(verb) || !op.operationId) continue;
+    if (!op.operationId || op.servers?.every(server => server.url !== 'https://api.github.com')) continue;
+    if (!Object.keys(op.responses).some(status => /^[23]/.test(status))) continue;
     const params = [...(operations.parameters ?? []), ...(op.parameters ?? [])].map(resolve);
     const request = resolve(op.requestBody);
     const schema = resolve(request?.content?.['application/json']?.schema);
-    if (request && !schema && (verb !== 'get' || request.required)) continue;
-    if (params.some((param) => param.required && !['query', 'path'].includes(param.in))) continue;
-    if (
-      !Object.entries(op.responses).some(
-        ([status, response]) =>
-          status.startsWith('2') &&
-          (status === '204' ||
-            Object.keys(resolve(response)?.content ?? {}).some((key) => key.endsWith('json'))),
-      )
-    )
-      continue;
     const name = op.operationId.replace('/', '.');
     if (Object.hasOwn(methods, name)) throw Error(name);
     const query = params.filter((param) => param.in === 'query');
@@ -43,6 +36,7 @@ for (const [path, operations] of Object.entries(spec.paths)) {
       method: verb.toUpperCase(),
       path,
       ...(multi.length && { multi }),
+      ...(request && !schema && { contentTypes: Object.keys(request.content) }),
       ...(query.length && { query: query.map((param) => param.name) }),
       ...(query.some((param) => param.required) && {
         requiredQuery: query.filter((param) => param.required).map((param) => param.name),

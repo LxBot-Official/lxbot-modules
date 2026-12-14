@@ -12,4 +12,13 @@ const result =
   action === 'call'
     ? await github.call(name, json === undefined ? {} : JSON.parse(json))
     : github[action](name);
-console.log(JSON.stringify(result, null, 2));
+if (result instanceof Response) {
+  console.error(JSON.stringify({ status: result.status, headers: Object.fromEntries(result.headers) }));
+  if (result.body) {
+    const { pipeline } = await import('node:stream/promises');
+    await pipeline(result.body, process.stdout);
+  }
+  if (!result.ok) process.exitCode = 1;
+} else {
+  console.log(JSON.stringify(result, null, 2));
+}

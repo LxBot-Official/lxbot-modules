@@ -281,7 +281,7 @@
       }
     },
     "plugins/github_client": {
-      "version": "2d2b909cc7e68318828bed55ec31d1f5ff0f927754c9fb6048cf087fdb3e1e75",
+      "version": "220189a0ef3cb062125944a33756615261915cdfa61beb4991a483359bac61bd",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -290,20 +290,20 @@
       ],
       "release": {
         "source": "home",
-        "revision": "0cb186bee5430d07b342054d1a746b24d70ba389add92f6cec80cbbd34ca017b",
-        "version": "2d2b909cc7e68318828bed55ec31d1f5ff0f927754c9fb6048cf087fdb3e1e75",
+        "revision": "e8e33d1c9e11644b0c76d86a1a16919307b6147930127c76702f34b7c92c601f",
+        "version": "220189a0ef3cb062125944a33756615261915cdfa61beb4991a483359bac61bd",
         "separate": [
           "test.mjs"
         ]
       },
       "files": {
         "LICENSE.openapi": "b50625eb63949013cae604b1cadd42cfa1eaf825",
-        "generate.mjs": "34488208a61c7eb2edf3badd0f77fa7c1f7d43eb",
-        "index.mjs": "a737c83db70e846bf96bd5d41471ed4a26f43317",
-        "methods.json": "c0c532f51092b78d16b5503fb6ce29bcf7ab5784",
-        "plugin.json": "74ee023e3fee76aba061e5e859d0a5cc8b3dc110",
-        "rpc.mjs": "ff46c76d98ee1a83196f8c2b6b50ede4250446fb",
-        "rpc.test.mjs": "07543b9ff008bd4aa968c5cff0c824f618aa7c7c",
+        "generate.mjs": "26fab64682f79327dc73e0cacecd4ebf72d540c4",
+        "index.mjs": "ffb8c589b198824825dbce8d31c44c2bdbb68dea",
+        "methods.json": "e8a50c87855e45b68455697927ae957a0e060c0a",
+        "plugin.json": "e5da2d98e11b5dea8d1714d540142ffbbb252b24",
+        "rpc.mjs": "f93f18dbf61020125bc3ab3be384fc79aba9ad42",
+        "rpc.test.mjs": "8cbb6bc8d337bd3d3d73928ae8aa340740e5e937",
         "test.mjs": "14b7597712d59c891aa478e2eb643ed9de6887fb"
       }
     },
@@ -529,19 +529,19 @@
       }
     },
     "skills/github": {
-      "version": "e3f02aa19458df237457e3c251641d244175448551e6a1aec76644b0b63ace60",
+      "version": "26e279f79c0c50ccc4dfb7c10c131b62dfd14c9237588693d0a55068a89f194e",
       "dependencies": [
         "Node.js 24",
         "plugins/github_client"
       ],
       "release": {
         "source": "home",
-        "revision": "a01f2c8a2e5b42a47b6f908893dd2ac7e0040f468eb1ba87e94c17c0cb8ec200",
-        "version": "e3f02aa19458df237457e3c251641d244175448551e6a1aec76644b0b63ace60"
+        "revision": "bf4269f5cb596098075bb0bae4a1db7cdf0226c0650beeefcf8ed629d0064b97",
+        "version": "26e279f79c0c50ccc4dfb7c10c131b62dfd14c9237588693d0a55068a89f194e"
       },
       "files": {
-        "SKILL.md": "ded42c41e34833894eee09f327c0fbb585c98002",
-        "cli.mjs": "48fddf67d969152315fceaaeb9d7f0431ea0ba07"
+        "SKILL.md": "c491933a54a8574781401260839f5c7321d5e5d2",
+        "cli.mjs": "c76fc84929a88d13e8867d0772afa6b6ffed50f5"
       }
     },
     "skills/minimax-video": {
