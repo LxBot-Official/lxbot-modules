@@ -26,7 +26,7 @@ sealed record Game(string gameId, uint appId, string? name)
 }
 
 sealed record Profile(string steamId, string? name = null, string? avatarHash = null,
-    string? presence = null, Game? game = null)
+    string? presence = null, Game? game = null, IReadOnlyDictionary<string, string>? richPresence = null)
 {
     static string? Avatar(byte[]? hash) => hash is { Length: 20 } && hash.Any(value => value != 0)
         ? Convert.ToHexStringLower(hash) : null;
@@ -58,6 +58,7 @@ sealed record Profile(string steamId, string? name = null, string? avatarHash = 
 sealed class Friends
 {
     readonly SteamFriends friends;
+    readonly RichPresenceHandler? rich;
     readonly Player player;
     readonly Dictionary<ulong, (EFriendRelationship Relation, Profile Profile)> people = new();
     bool synchronized;
@@ -68,6 +69,7 @@ sealed class Friends
     public Friends(SteamClient client)
     {
         friends = client.GetHandler<SteamFriends>()!;
+        rich = client.GetHandler<RichPresenceHandler>();
         player = client.GetHandler<SteamUnifiedMessages>()!.CreateService<Player>();
     }
 
@@ -97,14 +99,25 @@ sealed class Friends
     public void Update(SteamFriends.PersonaStateCallback update)
     {
         var id = update.FriendID.ConvertToUInt64();
-        if (people.TryGetValue(id, out var person))
-            people[id] = (person.Relation, person.Profile.Update(update));
+        if (!people.TryGetValue(id, out var person)) return;
+        var profile = person.Profile.Update(update);
+        people[id] = (person.Relation, profile);
+        // A presence/game change can arrive without RP. Request just the
+        // missing flag, never re-request in response to the snapshot itself.
+        if (person.Relation == EFriendRelationship.Friend && profile.game != null &&
+            profile.presence != nameof(EPersonaState.Invisible) &&
+            !update.StatusFlags.HasFlag(EClientPersonaStateFlag.RichPresence) &&
+            (profile.game != person.Profile.game || profile.presence != person.Profile.presence))
+            friends.RequestFriendInfo(update.FriendID, EClientPersonaStateFlag.RichPresence);
     }
+
+    Profile Snapshot(Profile profile) => rich?.Include(profile) ?? profile;
 
     public (int, object) List(EFriendRelationship relation)
     {
         if (!synchronized) return (409, new { error = "friends_syncing" });
-        return (200, people.Values.Where(item => item.Relation == relation).Select(item => item.Profile).ToArray());
+        return (200, people.Values.Where(item => item.Relation == relation)
+            .Select(item => relation == EFriendRelationship.Friend ? Snapshot(item.Profile) : item.Profile).ToArray());
     }
 
     public ulong? NextRequest()
@@ -122,7 +135,7 @@ sealed class Friends
     {
         if (people.TryGetValue(id, out var person) && person.Relation == EFriendRelationship.Friend &&
             person.Profile.name != null)
-            return (200, person.Profile);
+            return (200, Snapshot(person.Profile));
         var result = await player.GetPlayerLinkDetails(new() { steamids = { id } });
         if (result.Result != EResult.OK) return (502, new { error = result.Result.ToString() });
         var account = result.Body.accounts.SingleOrDefault(item => item.public_data?.steamid == id);

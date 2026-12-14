@@ -231,7 +231,7 @@ async Task<(int, object)> Handle(HttpListenerRequest request)
     switch (request.HttpMethod, request.RawUrl)
     {
         case ("GET", "/health"): return (200, new { ok = true });
-        case ("POST", "/rpc" or "/rpc/owner"):
+        case ("POST", "/rpc"):
         {
             var message = await JsonSerializer.DeserializeAsync<RpcRequest>(request.InputStream, cancellationToken: shutdown.Token);
             Rpc? connection;
@@ -239,7 +239,7 @@ async Task<(int, object)> Handle(HttpListenerRequest request)
             lock (gate)
             {
                 connection = rpc;
-                call = Rpc.Dispatch(message, connection, status, request.RawUrl == "/rpc/owner");
+                call = Rpc.Dispatch(message, connection, status);
             }
             var result = await call.WaitAsync(TimeSpan.FromSeconds(10), shutdown.Token);
             lock (gate)

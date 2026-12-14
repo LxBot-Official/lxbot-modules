@@ -4,6 +4,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { once } from 'node:events';
+import './tests/test.mjs';
 
 test('renders an in-memory PNG with a quiet zone for a synthetic pairing URL', () => {
   const output = execFileSync('node', ['qr.cjs'], { input: 'https://s.team/q/1/123456789', encoding: 'utf8' });
@@ -60,7 +61,7 @@ test('candidate is offline and has no access to a real account', async () => {
       assert.equal((await request(path, { steamId }))[0], 400);
   }
   assert.equal((await request('inbox'))[0], 404);
-  for (const path of ['ack', 'send']) assert.equal((await request(path, {}))[0], 404);
+  for (const path of ['ack', 'send', 'rpc/owner']) assert.equal((await request(path, {}))[0], 404);
 });
 
 test('discovers SDK reads, writes and notifications and validates protobuf fields offline', async () => {
@@ -72,15 +73,22 @@ test('discovers SDK reads, writes and notifications and validates protobuf field
   assert.ok(methods.length > 400);
   for (const method of ['Player.AddFriend', 'Player.RemoveFriend', 'Player.SetProfileTheme',
     'UserAccount.CreateFriendInviteToken', 'FriendMessages.SendMessage', 'FriendsList.SetFavorites',
-    'Community.PostCommentToThread', 'PublishedFile.Subscribe', 'SteamNotification.MarkNotificationsRead'])
+    'Community.PostCommentToThread', 'PublishedFile.Subscribe', 'SteamNotification.MarkNotificationsRead',
+    'Player.GetPlayerLinkDetails', 'FriendMessages.GetRecentMessages', 'ChatRoom.GetMessageHistory',
+    'UserAccount.GetClientWalletDetails', 'Inventory.PurchaseFinalize', 'LoyaltyRewards.RedeemPoints',
+    'Cloud.ShareFile', 'FamilyGroups.RequestPurchase'])
     assert.ok(methods.includes(method), method);
   for (const method of methods) {
     const [code, info] = await rpc({ action: 'describe', method });
     assert.equal(code, 200, method);
     assert.equal(info.method, method);
     assert.equal(typeof info.parameters, 'object');
-    assert.equal(info.path, info.access === 'owner-dm' ? '/rpc/owner' : '/rpc');
+    assert.deepEqual(Object.keys(info).sort(), ['method', 'notification', 'parameters']);
     assert.equal(typeof info.notification, 'boolean');
+    const parameters = method === 'Player.AddFriend' || method === 'Player.RemoveFriend'
+      ? { steamid: '76561197960265851' } : {};
+    assert.deepEqual(await rpc({ action: 'call', method, parameters }),
+      [409, { error: 'not_online', status: 'signed_out' }], method);
   }
   const method = 'Player.GetOwnedGames';
   const [, info] = await rpc({ action: 'describe', method });
@@ -91,22 +99,11 @@ test('discovers SDK reads, writes and notifications and validates protobuf field
   for (const parameters of [{ steamid: 76561197960265850 }, { steamid: '18446744073709551616' }, { extra: 1 }, { appids_filter: [-1] }, { include_appinfo: 'yes' }])
     assert.equal((await rpc({ action: 'call', method, parameters }))[0], 400);
   for (const method of ['Player.AddFriend', 'Player.RemoveFriend']) {
-    assert.equal((await rpc({ action: 'call', method, parameters: { steamid: valid.steamid } }))[0], 409);
     for (const steamid of [undefined, 123, '123', '103582791429521412'])
       assert.equal((await rpc({ action: 'call', method, parameters: { steamid } }))[0], 400);
   }
-  for (const method of ['FriendsList.GetFriendsList', 'FriendsList.SetFavorites', 'FriendMessages.SendMessage',
-    'ChatRoom.SendChatMessage', 'Player.IgnoreFriend', 'SteamNotification.MarkNotificationsRead', 'PublishedFile.Update']) {
-    assert.equal((await rpc({ action: 'call', method }))[0], 409, method);
-  }
-  for (const method of ['FriendMessages.GetRecentMessages', 'ChatRoom.GetMessageHistory', 'UserAccount.GetClientWalletDetails',
-    'Inventory.PurchaseFinalize', 'LoyaltyRewards.RedeemPoints', 'Cloud.ShareFile', 'FamilyGroups.RequestPurchase']) {
-    const call = { action: 'call', method, owner: true };
-    assert.equal((await rpc(call))[0], 403);
-    assert.equal((await request('rpc/owner', call))[0], 409);
-  }
+  assert.equal((await rpc({ action: 'call', method: 'Player.GetPlayerLinkDetails', parameters: { steamids: [valid.steamid] } }))[0], 409);
   for (const method of ['Authentication.GenerateAccessTokenForApp', 'Cloud.GetClientEncryptionKey',
     'Econ.GetTradeOfferAccessToken', 'PlayerClient.NotifyPrivacyPrivacySettingsChanged', 'GetType', 'login'])
-    for (const path of ['rpc', 'rpc/owner'])
-      assert.deepEqual(await request(path, { action: 'call', method }), [404, { error: 'unknown_method' }]);
+    assert.deepEqual(await rpc({ action: 'call', method }), [404, { error: 'unknown_method' }]);
 });

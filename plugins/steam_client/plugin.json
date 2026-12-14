@@ -1,6 +1,6 @@
 {
   "name": "steam_client",
-  "description": "SteamKit2 SDK 读写透传。ctx.steam.list(filter) 搜索方法，describe(method) 查看参数、回包类型和作用域，call(method,parameters) 调用。Player.AddFriend 使用 {steamid} 主动加好友。Account.Status 查身份，Friends.List 查在线状态，Friends.AcceptNext 自动同意一条入站申请。详见 steamkit 技能。",
+  "description": "SteamKit2 SDK 读写透传。各会话通过 ctx.steam.list(filter) 搜索方法，describe(method) 查看参数，call(method,parameters) 调用。Player.GetPlayerLinkDetails 使用 {steamids} 批量查富状态。Account.Status 查身份，Friends.List 查在线状态，Friends.AcceptNext 自动同意一条入站申请。详见 steamkit 技能。",
   "entry": "index.mjs",
   "test": "test.mjs"
 }

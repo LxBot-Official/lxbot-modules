@@ -73,18 +73,17 @@ static class StateTests
     {
         var client = new SteamClient();
         var rpc = new Rpc(client.GetHandler<SteamUnifiedMessages>()!);
-        var (_, catalog) = await Rpc.Dispatch(new("list", null, default, null), null, "signed_out", false);
+        var (_, catalog) = await Rpc.Dispatch(new("list", null, default, null), null, "signed_out");
         var methods = (string[])catalog;
         foreach (var method in methods)
         {
-            var (_, descriptor) = await Rpc.Dispatch(new("describe", method, default, null), null, "signed_out", false);
+            var (_, descriptor) = await Rpc.Dispatch(new("describe", method, default, null), null, "signed_out");
             var info = JsonSerializer.SerializeToElement(descriptor);
             var parameters = method is "Player.AddFriend" or "Player.RemoveFriend"
                 ? JsonSerializer.SerializeToElement(new { steamid = "76561197960265851" }) : default;
             try
             {
-                var owner = info.GetProperty("access").GetString() == "owner-dm";
-                var (code, result) = await Rpc.Dispatch(new("call", method, parameters, null), rpc, "signed_out", owner);
+                var (code, result) = await Rpc.Dispatch(new("call", method, parameters, null), rpc, "signed_out");
                 if (!info.GetProperty("notification").GetBoolean() || code != 200 ||
                     !JsonSerializer.SerializeToElement(result).GetProperty("dispatched").GetBoolean())
                     throw new Exception($"Unexpected disconnected SDK response for {method}");
@@ -92,6 +91,35 @@ static class StateTests
             catch (AsyncJobFailedException) { }
             catch (Exception error) { throw new Exception(method, error); }
         }
+        const string presence = """
+            "RichPresence" {
+                "steam_display" "#Playing"
+                "steam_player_group_size" "2"
+                "Steam_Player_Group" "team"
+                "connect" "invite"
+                "CONNECT" "duplicate"
+                "nested" { "connect" "nested-invite" }
+            }
+            """;
+        var details = new CPlayer_GetPlayerLinkDetails_Response();
+        foreach (var hidden in new[] { false, true })
+            details.accounts.Add(new Details { private_data = new() {
+                account_name = "hidden", game_device_name = "hidden", game_server_port = 1234,
+                game_is_private = hidden, game_id = 42, rich_presence_kv = presence
+            } });
+        var (_, payload) = await Rpc.Complete(Task.FromResult(new { Result = EResult.OK, Body = details }));
+        var accounts = ((JsonElement)payload).GetProperty("accounts");
+        var visible = accounts[0].GetProperty("private_data");
+        var confidential = accounts[1].GetProperty("private_data");
+        var filtered = KeyValue.LoadFromString(visible.GetProperty("rich_presence_kv").GetString()!);
+        if (filtered?.Children.Count != 2 || filtered["steam_display"].Value != "#Playing" ||
+            filtered["steam_player_group_size"].Value != "2" ||
+            RichPresenceHandler.FilterVdf("malformed") != "" ||
+            visible.TryGetProperty("lobby_steam_id", out _) || visible.TryGetProperty("game_server_steam_id", out _) ||
+            visible.GetProperty("game_id").GetString() != "42" || visible.TryGetProperty("account_name", out _) ||
+            visible.TryGetProperty("game_server_ip_address", out _) || visible.TryGetProperty("game_server_port", out _) ||
+            visible.TryGetProperty("game_device_name", out _) || confidential.TryGetProperty("rich_presence_kv", out _) ||
+            confidential.TryGetProperty("game_id", out _)) throw new Exception("Unexpected player details");
         var favorites = (SteamKit2.WebUI.Internal.CFriendsList_SetFavorites_Request)Rpc.Decode(
             typeof(SteamKit2.WebUI.Internal.CFriendsList_SetFavorites_Request),
             JsonSerializer.SerializeToElement(new { favorites = new[] { new { accountid = 123 } } }));
@@ -159,7 +187,7 @@ static class StateTests
             var parameters = JsonSerializer.SerializeToElement(new { steamid = target.ToString() });
             try
             {
-                await Rpc.Dispatch(new("call", method, parameters, null), rpc, "online", false);
+                await Rpc.Dispatch(new("call", method, parameters, null), rpc, "online");
                 throw new Exception($"Expected SDK dispatch for {method}");
             }
             catch (AsyncJobFailedException) { }
