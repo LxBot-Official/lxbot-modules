@@ -1,5 +1,5 @@
 {
-  "description": "SteamKit2 常驻连接。POST /rpc 直接调用 SDK 读写方法和单向通知，先用 {action:'list',filter?}、{action:'describe',method} 查看字段和路径，再发 {action:'call',method,parameters}。好友管理、发消息等默认共享，标记 owner-dm 的方法走 Owner 私聊 /rpc/owner。GET /status 查账号，GET /friends 查好友，GET /friend-requests 查申请，POST /player {steamId} 查玩家。申请处理和扫码详见 steamkit 技能。",
+  "description": "SteamKit2 常驻连接。所有会话通过 POST /rpc 使用目录中的 SDK 方法和通知。用 {action:'list',filter?} 搜索，{action:'describe',method} 查参数，{action:'call',method,parameters} 调用。Player.GetPlayerLinkDetails 支持批量获取好友富状态。GET /status 查账号，GET /friends 查好友，GET /friend-requests 查申请，POST /player {steamId} 查玩家。详见 steamkit 技能。",
   "state": "private",
   "lifetime": "admission",
   "command": ["bash", "start.sh"],
@@ -8,7 +8,6 @@
   "operations": [
     {"method":"GET","path":"/status"},
     {"method":"POST","path":"/rpc"},
-    {"method":"POST","path":"/rpc/owner"},
     {"method":"POST","path":"/login"},
     {"method":"POST","path":"/logout"},
     {"method":"GET","path":"/friends"},

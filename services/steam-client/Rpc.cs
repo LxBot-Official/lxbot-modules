@@ -9,6 +9,7 @@ using System.Text.Json.Serialization.Metadata;
 using System.Threading.Tasks;
 using SteamKit2;
 using SteamKit2.Internal;
+using PrivateData = SteamKit2.Internal.CPlayer_GetPlayerLinkDetails_Response.PlayerLinkDetails.AccountPrivateData;
 
 sealed record RpcRequest(string action, string? method, JsonElement parameters, string? filter);
 
@@ -41,9 +42,21 @@ sealed class Rpc(SteamUnifiedMessages messages)
         TypeInfoResolver = new DefaultJsonTypeInfoResolver().WithAddedModifier(info =>
         {
             foreach (var property in info.Properties)
-                if (property.Name is "account_name" or "ipaddress" or "ticket" or "rtmp_token" or
+            {
+                if (property.Name is "account_name" or "ipaddress" or "game_server_ip_address" or "game_server_port" or
+                    "game_device_name" or "ticket" or "rtmp_token" or
                     "user_waitlist_token" or "queue_waitlist_token" or "notificaton_token")
                     property.ShouldSerialize = (_, _) => false;
+                else if (info.Type == typeof(PrivateData))
+                {
+                    if (property.Name is "game_server_steam_id" or "lobby_steam_id")
+                        property.ShouldSerialize = (_, _) => false;
+                    if (property.Name is "rich_presence_kv" or "game_id" or "game_extra_info")
+                        property.ShouldSerialize = (data, _) => !((PrivateData)data).game_is_private;
+                    if (property.Name == "rich_presence_kv")
+                        property.Get = data => RichPresenceHandler.FilterVdf(((PrivateData)data).rich_presence_kv);
+                }
+            }
         })
     };
 
@@ -78,26 +91,6 @@ sealed class Rpc(SteamUnifiedMessages messages)
         }
         return methods;
     }
-
-    static bool OwnerOnly(string method) =>
-        method.StartsWith("FamilyGroups.", StringComparison.Ordinal) ||
-        method.StartsWith("CloudConfigStore.", StringComparison.Ordinal) ||
-        method.StartsWith("UserGameNotes.", StringComparison.Ordinal) ||
-        method.StartsWith("AccountPrivateApps.", StringComparison.Ordinal) ||
-        method.StartsWith("LoyaltyRewards.RedeemPoints", StringComparison.Ordinal) ||
-        method is
-            "FriendMessages.GetRecentMessages" or "FriendMessages.GetActiveMessageSessions" or "ChatRoom.GetMessageHistory"
-            or "Player.GetPlayerLinkDetails" or "Player.GetRecentPlaytimeSessionsForChild" or "Player.AcceptSSA"
-            or "UserAccount.GetClientWalletDetails" or "UserAccount.CancelLicenseForApp"
-            or "Inventory.GetUserPurchaseInfo" or "Inventory.PurchaseInit" or "Inventory.PurchaseFinalize"
-            or "Inventory.ConsumeItem" or "Inventory.ExchangeItem" or "LoyaltyRewards.AddReaction"
-            or "Store.RegisterCDKey" or "Store.UpdatePackageReservations"
-            or "Cloud.ShareFile" or "Cloud.GetFileDetails" or "Cloud.GetSingleFileInfo" or "Cloud.EnumerateUserFiles"
-            or "Cloud.GetAppFileChangelist" or "Cloud.Delete" or "Cloud.ClientDeleteFile"
-            or "AccountHardware.GetSavedHardwareList" or "AccountHardware.QueryAccountsRegisteredToController"
-            or "AccountHardware.CompleteSteamControllerRegistration" or "AccountHardware.DeRegisterSteamController"
-            or "AccountHardware.RegisterSteamController" or "AccountHardware.RegisterSteamMachine"
-            or "AccountHardware.RegisterValveIndexComponent";
 
     readonly Dictionary<Type, object> services = new();
 
@@ -139,7 +132,7 @@ sealed class Rpc(SteamUnifiedMessages messages)
         return parameters.Deserialize(type, Json)!;
     }
 
-    public static Task<(int, object)> Dispatch(RpcRequest? request, Rpc? session, string status, bool owner)
+    public static Task<(int, object)> Dispatch(RpcRequest? request, Rpc? session, string status)
     {
         static Task<(int, object)> Reply(int code, object body) => Task.FromResult((code, body));
         if (request?.action == "list")
@@ -148,12 +141,9 @@ sealed class Rpc(SteamUnifiedMessages messages)
         if (request.method == null || !Methods.TryGetValue(request.method, out var method))
             return Reply(404, new { error = "unknown_method" });
         var type = method.GetParameters()[0].ParameterType;
-        var restricted = OwnerOnly(request.method);
         var notification = method.ReturnType == typeof(void);
         if (request.action == "describe")
-            return Reply(200, new { method = request.method, parameters = Describe(type, new()), notification,
-                access = restricted ? "owner-dm" : "shared", path = restricted ? "/rpc/owner" : "/rpc" });
-        if (restricted && !owner) return Reply(403, new { error = "owner_scope_required" });
+            return Reply(200, new { method = request.method, parameters = Describe(type, new()), notification });
         object input;
         try { input = Decode(type, request.parameters); }
         catch (JsonException) { return Reply(400, new { error = "invalid_parameters", method = request.method }); }

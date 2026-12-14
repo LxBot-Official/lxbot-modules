@@ -9,7 +9,12 @@ using SteamKit2.Discovery;
 
 static class Connection
 {
+    // SteamFriends uses these flags for the initial roster and RequestFriendInfo.
+    static readonly EClientPersonaStateFlag PersonaFlags =
+        SteamConfiguration.Create(_ => { }).DefaultPersonaStateFlags | EClientPersonaStateFlag.RichPresence;
+
     static SteamConfiguration Config() => SteamConfiguration.Create(builder => builder
+        .WithDefaultPersonaStateFlags(PersonaFlags)
         .WithProtocolTypes(ProtocolTypes.WebSocket)
         .WithDirectoryFetch(false)
         .WithConnectionTimeout(TimeSpan.FromSeconds(8)));
@@ -19,9 +24,16 @@ static class Connection
         .Select(entry => ServerRecord.CreateWebSocketServer($"{entry.GetProperty("host")}:{entry.GetProperty("port")}"))
         .ToArray();
 
-    public static async Task<SteamClient> Open(ServerRecord server, CancellationToken stop)
+    internal static SteamClient CreateClient()
     {
         var client = new SteamClient(Config());
+        client.AddHandler(new RichPresenceHandler());
+        return client;
+    }
+
+    public static async Task<SteamClient> Open(ServerRecord server, CancellationToken stop)
+    {
+        var client = CreateClient();
         try
         {
             client.Connect(server);

@@ -3,7 +3,7 @@ name: steamkit
 description: 通过 SteamKit2 常驻连接直接调用 SDK 读写方法和通知，涵盖主动加好友、好友邀请链接、游戏、资料、社区、聊天和创意工坊等。开发 Steam 插件或使用 services 操作 Steam 时使用。
 ---
 
-在 Cordis 插件中注入 `steam`，用 `await ctx.steam.list('Friends.')` 搜索方法、`await ctx.steam.describe('Friends.GetPlayer')` 查看参数和授权范围。执行前确认当前会话有权使用结果。SteamID64 和 gameId 用十进制字符串。查询失败不能当作空结果。
+在 Cordis 插件中注入 `steam`，用 `await ctx.steam.list('Friends.')` 搜索方法、`await ctx.steam.describe('Friends.GetPlayer')` 查看参数。SteamID64 和 gameId 用十进制字符串。查询失败不能当作空结果。
 
 ```js
 const { steamId, status } = await ctx.steam.call('Account.Status')
@@ -11,13 +11,13 @@ const friends = await ctx.steam.call('Friends.List')
 const profile = await ctx.steam.call('Friends.GetPlayer', { steamId })
 ```
 
-群聊和私聊都可用 `Friends.ListRequests` 查询申请，向 `Friends.Accept` 或 `Friends.Decline` 传 `{ steamId }` 处理指定申请。`Friends.AcceptNext` 由已授权会话的定时任务调用，每次自动同意一条入站申请，返回 `{ accepted }`。扫码和退出用 Owner 私聊 `/steam-account login` 和 `/steam-account logout`。
+群聊和私聊都可用 `Friends.ListRequests` 查询申请，向 `Friends.Accept` 或 `Friends.Decline` 传 `{ steamId }` 处理指定申请。`Friends.AcceptNext` 每次自动同意一条入站申请，返回 `{ accepted }`。扫码和退出用 Owner 私聊 `/steam-account login` 和 `/steam-account logout`。
 
 用 `services` 工具查询 `steam-client` 时，GET `/status` 取得当前账号和连接状态，GET `/friends` 查好友，POST `/player` 按 `steamId` 查玩家。请求的 `body` 是 JSON 字符串。
 
 ## SDK 透传
 
-先通过 `list` 搜索目标，再用 `describe` 查看 SDK 请求字段、`path` 和 `access`。两者离线可用。读写都用 `call`，由服务根据当前 SDK 自动分发，无需为新方法编写包装或提交新服务。以当前目录为准，Steam 端仍会检查账号权限、地区和参数。
+所有会话使用相同的 SDK 目录，`list`、`describe` 和 `call` 统一走 `POST /rpc`。先用 `list` 搜索目标，再用 `describe` 查请求字段和是否为单向通知，两者离线可用。读写都用 `call`。Steam 端仍会检查账号权限、地区和参数。登录材料与会话密钥留在服务内。
 
 ```json
 {"action":"request","name":"steam-client","request":{"method":"POST","path":"/rpc","body":"{\"action\":\"list\",\"filter\":\"Achievement\"}"}}
@@ -25,7 +25,9 @@ const profile = await ctx.steam.call('Friends.GetPlayer', { steamId })
 
 将请求体换成 `{"action":"describe","method":"Player.GetUserAchievements"}` 查看参数。实际请求使用 `{"action":"call","method":"Player.GetUserAchievements","parameters":{"steamid":"76561197960265851","appid":730}}` 的 JSON 字符串，示例 ID 需替换为实际目标。SteamID64 和其他 uint64 传十进制字符串。字段名区分大小写。枚举按列出的数字传入。
 
-使用 `services` 时，`list` 和 `describe` 走 `/rpc`，`call` 使用描述里的 `path`。插件注入 `steam` 后由客户端选择路径。SDK 方法默认共享，包括好友管理、发送 Steam 消息、通知和社区操作。涉及聊天记录、家庭组、私密游戏与笔记、云文件、设备绑定、账号授权或资金与物品消耗等操作时，按 `describe` 返回的 `owner-dm` 标记在 Owner 私聊使用 `/rpc/owner`。登录材料与会话密钥留在服务内。
+查询好友实时游戏状态时，直接读 `Friends.List` 或 `Friends.GetPlayer` 返回的 `richPresence`。它是当前游戏的字符串键值对象，缺失时为 `null`。游戏切换、退出或离线后清空旧状态。用 `Community.GetAppRichPresenceLocalization` 查询 `{ appid, language: "schinese" }` 对应的模板并解析 `steam_display`，缺少模板时显示 `status` 或游戏名。仅展示对应好友可见的状态文本，跳过私密游戏、组队标识和连接信息。
+
+批量查询玩家详情可调用 `await ctx.steam.call('Player.GetPlayerLinkDetails', { steamids })`，按 `accounts[].public_data.steamid` 匹配 SteamID64 字符串。`private_data.rich_presence_kv` 是 VDF 文本，私密游戏不返回该字段，无法解析时为空。批量查询和实时状态都保留队伍人数 `steam_player_group_size`，过滤组队标识 `steam_player_group` 和连接指令 `connect`。
 
 ```js
 const methods = await ctx.steam.list('Player')

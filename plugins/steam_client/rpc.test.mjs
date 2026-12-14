@@ -12,11 +12,9 @@ test('discovers account and friend calls and rejects a target for automatic acce
   assert.deepEqual(Object.keys(steam).sort(), ['call', 'describe', 'list']);
   assert.ok((await steam.list('friends.')).includes('Friends.List'));
   assert.deepEqual(await steam.describe('Friends.Accept'), {
-    method: 'Friends.Accept', parameters: { steamId: 'uint64-string' }, access: 'shared',
+    method: 'Friends.Accept', parameters: { steamId: 'uint64-string' },
   });
-  for (const method of ['Friends.ListRequests', 'Friends.Decline', 'Friends.List'])
-    assert.equal((await steam.describe(method)).access, 'shared');
-  assert.equal((await steam.describe('Friends.AcceptNext')).access, 'authorized-conversation');
+  assert.deepEqual(await steam.describe('Friends.AcceptNext'), { method: 'Friends.AcceptNext', parameters: {} });
   await assert.rejects(steam.call('Friends.AcceptNext', { steamId: '76561197960265851' }), /invalid_parameters/);
   await assert.rejects(steam.call('Friends.List', []), /invalid_parameters/);
 });
@@ -47,7 +45,7 @@ test('list, describe and call use the same RPC route on the shared service', asy
   await assert.rejects(steam.call('Player.Unknown'), /unknown_method/);
 });
 
-test('passes SDK writes through unchanged and only routes a pre-dispatch scope response to the owner endpoint', async context => {
+test('passes SDK writes through unchanged and never replays denied or uncertain requests', async context => {
   const harness = await createTestContext();
   context.after(() => harness.dispose());
   await harness.load(plugin);
@@ -70,15 +68,13 @@ test('passes SDK writes through unchanged and only routes a pre-dispatch scope r
   harness.mockService('steam-client', request => {
     paths.push(request.path);
     assert.deepEqual(JSON.parse(request.body), { action: 'call', method: 'UserAccount.GetClientWalletDetails', parameters: {} });
-    return request.path === '/rpc'
-      ? { status: 403, body: '{"error":"owner_scope_required"}' }
-      : { status: 200, body: '{}' };
+    return { status: 403, body: '{"error":"AccessDenied"}' };
   });
-  await steam.call('UserAccount.GetClientWalletDetails');
+  await assert.rejects(steam.call('UserAccount.GetClientWalletDetails'), /AccessDenied/);
   harness.mockService('steam-client', request => {
     paths.push(request.path);
     return { status: 503, body: '{"error":"operation_incomplete"}' };
   });
   await assert.rejects(steam.call('Player.AddFriend', parameters), /operation_incomplete/);
-  assert.deepEqual(paths, ['/rpc', '/rpc', '/rpc', '/rpc/owner', '/rpc']);
+  assert.deepEqual(paths, ['/rpc', '/rpc', '/rpc', '/rpc']);
 });

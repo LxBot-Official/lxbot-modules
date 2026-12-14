@@ -308,7 +308,7 @@
       }
     },
     "plugins/steam_client": {
-      "version": "ef7053c3069e999d26f5e6dcb3fa06184e4469f427f17ed151287a9f7d334ed8",
+      "version": "e3f149197c91f4dca306f7951ccd9702ff1fa7b0d82f2fbd5305d86643bfc4bb",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -317,13 +317,13 @@
       ],
       "release": {
         "source": "home",
-        "revision": "319538fbeb9b7c9a5e5357a29aab145b11039da915169c3bceb91ca855f7c63b",
-        "version": "ef7053c3069e999d26f5e6dcb3fa06184e4469f427f17ed151287a9f7d334ed8"
+        "revision": "132d5195a90dffb094449ab7f24cffd5e40554d6f7b4309ab128fb5b22d3609d",
+        "version": "e3f149197c91f4dca306f7951ccd9702ff1fa7b0d82f2fbd5305d86643bfc4bb"
       },
       "files": {
-        "index.mjs": "48b99ca27708f6403d3e5e8395bd7150f0ff3397",
-        "plugin.json": "ef2e59bea35a2938cab615148210b6ca2a42cf09",
-        "rpc.test.mjs": "9c6cc581806e051f83353866433d1b2a7a381602",
+        "index.mjs": "50e5a87352532c8393363cdeb90cc43e8ea5c2ac",
+        "plugin.json": "98ea615f911450a25dfa9f71fc34f9acdf9e6e3e",
+        "rpc.test.mjs": "6af12fd9bb0144c37508d592b9c0c0a3644ef116",
         "test.mjs": "f976b673c41b927af4b8b8749f26d525ed950001"
       }
     },
@@ -460,7 +460,7 @@
       }
     },
     "services/steam-client": {
-      "version": "9c2bcea4586aaaaeefe095950c3709233667ab36934c995cbf5d318aa7d4670b",
+      "version": "c4d696ef8fa2ad0fd3bc357c2de978d75d35c4fc3ac813697a735a80f31037e6",
       "dependencies": [
         "Node.js 24",
         "bash",
@@ -477,21 +477,24 @@
       ],
       "release": {
         "source": "home",
-        "revision": "0fc6c6f789b1a7977c8a669472ad401e2dac41477a2748d3264af6b9417d3fe5",
-        "version": "9c2bcea4586aaaaeefe095950c3709233667ab36934c995cbf5d318aa7d4670b"
+        "revision": "efafb162a1f341f50ce3b536a1a1567c2b0cd91a154c9b28327f0085027dcccd",
+        "version": "c4d696ef8fa2ad0fd3bc357c2de978d75d35c4fc3ac813697a735a80f31037e6"
       },
       "files": {
         "Client.runtimeconfig.json": "f74ef4b645b81889b98f3b8117e1b270f5c0eaf6",
-        "Connection.cs": "1c3b7d423a61d259e980312e5733157a74f40e7d",
-        "Friends.cs": "4242999e5100b67925de0d058ce4a1e8e91f8ffc",
+        "Connection.cs": "493655972d68805bda0ef2e4b4ae001c2ab1caa1",
+        "Friends.cs": "24a9756a1e392d6852e13d5fd50759a617ac36cb",
         "PrivateState.cs": "04fe7296f62836683980618cf25cd40a7f006d5c",
-        "Program.cs": "a6e48f1b51a09abede188ebed95e7b9a58f93c47",
-        "Rpc.cs": "7bd1d312e9f5c45079d0bcb7e0a97212e5cc3779",
-        "StateTests.cs": "e316a3ac6a298ffbdd52eaf213d2e02ce5d5bc8b",
+        "Program.cs": "b9e6580200d353ad08b6f17c1ea11ba8edcc6d68",
+        "RichPresence.cs": "6da711f6a28c46f8f9a50de002cc32076b2176b0",
+        "Rpc.cs": "e734d54873289675f7e803ffcd5859ca5fb0cf98",
+        "StateTests.cs": "95b52f098782126a3fc774383b23633fdc973182",
         "qr.cjs": "93db630aa0b002d883479a9f0270d0a97e463e37",
-        "service.json": "abc3f82a4d75b4ce4ec487acb285ef74ceb55520",
+        "service.json": "e322d59fb962e1c87fe841dfd51f1844984e639c",
         "start.sh": "e57c636dcb4c7de41e30bce9d293196bf6875f17",
-        "test.mjs": "ea922f070d0f7954d3d1b7f2f13b5d7147c3570a"
+        "test.mjs": "bc19f020e58f013d8de54c3839b0872673cf7ff0",
+        "tests/StateTests.cs": "0673d5e85e981bb2c64e6b6f5b946da92a53ad37",
+        "tests/test.mjs": "0f8d5a8eade0ab478dc03003c2c87c08a43f7c55"
       }
     },
     "skills/browser": {
@@ -605,18 +608,18 @@
       }
     },
     "skills/steamkit": {
-      "version": "a4f15b02d1001872723d26e2253c0c7585908f77de8e754d49393f18280972b3",
+      "version": "c2eddc14a8f5f4e02b1f012fe99ef09f414aa94fa2f6fbd027656020bb872f63",
       "dependencies": [
         "plugins/steam_client",
         "steam-client (private admission)"
       ],
       "release": {
         "source": "home",
-        "revision": "2afb51b9c1e6e2b9c5e4ef57ca65f32d43b34f8df5e6a184119d5ae8ae82121a",
-        "version": "a4f15b02d1001872723d26e2253c0c7585908f77de8e754d49393f18280972b3"
+        "revision": "5a675718ded64c174981a65ca3de2df2c087e2dbcd33bc3ecb346f00b3e87af2",
+        "version": "c2eddc14a8f5f4e02b1f012fe99ef09f414aa94fa2f6fbd027656020bb872f63"
       },
       "files": {
-        "SKILL.md": "8cfbe28ba231bc9244684083de909d1b813bbd70"
+        "SKILL.md": "e9eda8e36e1d534df6a8b5b705cc0dc80390023b"
       }
     },
     "skills/stickers": {

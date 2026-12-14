@@ -5,7 +5,7 @@ const routes = {
   'Friends.List': { path: '/friends' },
   'Friends.GetPlayer': { path: '/player', player: true },
   'Friends.ListRequests': { path: '/friend-requests' },
-  'Friends.AcceptNext': { path: '/friend-requests/accept-next', access: 'authorized-conversation' },
+  'Friends.AcceptNext': { path: '/friend-requests/accept-next' },
   'Friends.Accept': { path: '/friend-requests/accept', player: true },
   'Friends.Decline': { path: '/friend-requests/decline', player: true },
 };
@@ -27,12 +27,7 @@ export default {
       return { steamId, status };
     }
     async function rpc(action, args) {
-      const body = { action, ...args };
-      const response = await ctx.service.post(service, '/rpc', body);
-      if (action === 'call' && response.status === 403 &&
-          JSON.parse(response.body).error === 'owner_scope_required')
-        return read('/rpc/owner', await ctx.service.post(service, '/rpc/owner', body));
-      return read('/rpc', response);
+      return read('/rpc', await ctx.service.post(service, '/rpc', { action, ...args }));
     }
     ctx.set('steam', {
       async list(filter = '') {
@@ -42,8 +37,7 @@ export default {
       async describe(method) {
         if (typeof method !== 'string') throw Error('unknown_method');
         if (!Object.hasOwn(routes, method)) return rpc('describe', { method });
-        const { player, access = 'shared' } = routes[method];
-        return { method, parameters: player ? { steamId: 'uint64-string' } : {}, access };
+        return { method, parameters: routes[method].player ? { steamId: 'uint64-string' } : {} };
       },
       async call(method, parameters = {}) {
         if (typeof method !== 'string') throw Error('unknown_method');
