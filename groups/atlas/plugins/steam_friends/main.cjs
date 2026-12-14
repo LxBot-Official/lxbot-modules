@@ -577,7 +577,7 @@ function apply(ctx, config = {}) {
   let checkedInvitations = false;
   ctx.middleware((session, next) => {
     if (!checkedInvitations && session.scene === "group" && !session.signal.aborted &&
-        typeof ctx.steam?.acceptNextFriendRequest === "function") {
+        typeof ctx.steam?.call === "function") {
       checkedInvitations = true;
       session.background(async bg => {
         const { statePath } = getPaths();
@@ -610,7 +610,7 @@ function apply(ctx, config = {}) {
   ctx.on("wake", async (event, session) => {
     if (event.key !== "steam-invitations" || session.scene !== "group") return;
     await ctx.wake.in(event.key, 30_000);
-    if (await ctx.steam?.acceptNextFriendRequest?.()) {
+    if ((await ctx.steam?.call("Friends.AcceptNext"))?.accepted) {
       await ctx.wake.in(event.key, 3_000);
     }
   });

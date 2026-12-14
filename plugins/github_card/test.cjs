@@ -19,9 +19,9 @@ test('recognizes repository links and ignores ordinary navigation', () => {
 test('combines repository metadata and languages in a preview', async () => {
   const target = parseGitHubTarget('https://github.com/example-org/demo');
   const card = await fetchCardData(target, {
-    requestJson: async url => url.endsWith('/languages')
+    preview: { call: async method => method === 'repos.list-languages'
       ? { TypeScript: 30, CSS: 10 }
-      : { full_name: 'example-org/demo', description: 'Code & docs', stargazers_count: 8 },
+      : { full_name: 'example-org/demo', description: 'Code & docs', stargazers_count: 8 } },
   });
   assert.equal(card.stars, 8);
   assert.equal(card.owner, 'example-org');

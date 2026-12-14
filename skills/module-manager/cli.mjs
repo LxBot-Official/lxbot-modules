@@ -125,20 +125,17 @@ export async function run(
   const account = await readGithub(() => github.status());
   if (!account.authenticated) throw Error('GitHub account is not connected');
   const fullName = `${account.login}/${repository.name}`;
-  const base = `/repos/${fullName}`;
-  const repo = await readGithub(() => github.api(base));
+  const target = { owner: account.login, repo: repository.name };
+  const read = (method, params) => readGithub(() => github.call(method, { ...target, ...params }));
+  const repo = await read('repos.get');
   if (repo.id !== repository.id || repo.owner.id !== account.id || repo.full_name !== fullName) {
     throw Error('Unexpected repository or owner');
   }
-  const api = (path, body) =>
-    body === undefined
-      ? readGithub(() => github.api(base + path))
-      : github.api(base + path, { method: 'POST', body });
   const main = repo.default_branch;
   async function snapshot(ref) {
-    const sha = isCommit(ref) ? ref : (await api(`/git/ref/heads/${branchName(ref)}`)).object.sha;
+    const sha = isCommit(ref) ? ref : (await read('git.get-ref', { ref: `heads/${branchName(ref)}` })).object.sha;
     if (!isCommit(sha)) throw Error('Invalid ref response');
-    const tree = await api(`/git/trees/${sha}?recursive=1`);
+    const tree = await read('git.get-tree', { tree_sha: sha, query: { recursive: 1 } });
     if (tree.truncated) throw Error('Incomplete repository tree');
     const entries = new Map();
     for (const file of tree.tree) {
@@ -163,7 +160,7 @@ export async function run(
   async function download(entries, path) {
     const oid = entries.get(path);
     if (!oid) throw Error(`Missing at this revision: ${path}`);
-    const blob = await api(`/git/blobs/${oid}`);
+    const blob = await read('git.get-blob', { file_sha: oid });
     if (blob.encoding !== 'base64') throw Error(`Invalid encoding: ${path}`);
     const bytes = Buffer.from(blob.content, 'base64');
     if (hash(bytes) !== oid) throw Error(`Invalid blob: ${path}`);
@@ -224,7 +221,7 @@ export async function run(
     params.length === 1 &&
     moduleOf(`${first}/packages.yaml`) === first
   ) {
-    const commits = await api(`/commits?path=${encodeURIComponent(first)}&per_page=20`);
+    const commits = await read('repos.list-commits', { query: { path: first, per_page: 20 } });
     return commits.map(({ sha, commit }) => ({ sha, subject: commit.message.split('\n')[0] }));
   }
   if (
@@ -306,15 +303,13 @@ export async function run(
   }
   if (command === 'branch' && params.length === 2 && isCommit(second)) {
     const ref = `refs/heads/${branchName(first)}`;
-    const result = await api('/git/refs', { ref, sha: second });
+    const result = await github.call('git.create-ref', { ...target, body: { ref, sha: second } });
     return { ref: result.ref, sha: result.object.sha };
   }
   if (command === 'pr' && params.length === 2 && second.trim()) {
-    const result = await api('/pulls', {
-      head: branchName(first),
-      base: main,
-      title: second,
-      draft: true,
+    const result = await github.call('pulls.create', {
+      ...target,
+      body: { head: branchName(first), base: main, title: second, draft: true },
     });
     return { number: result.number, url: result.html_url };
   }
@@ -396,19 +391,16 @@ export async function run(
   if (digest !== third) throw Error('Branch or files changed. Review a new plan');
   if (!changes.length || !fourth?.trim() || /[\r\n]/.test(fourth))
     throw Error('Expected changes and a commit subject');
-  const result = await github.api('/graphql', {
-    method: 'POST',
-    body: {
-      query: `mutation($input:CreateCommitOnBranchInput!){
-        createCommitOnBranch(input:$input){commit{oid url}}
-      }`,
-      variables: {
-        input: {
-          branch: { repositoryNameWithOwner: fullName, branchName: branch },
-          expectedHeadOid: sha,
-          message: { headline: fourth },
-          fileChanges: { additions, deletions },
-        },
+  const result = await github.call('graphql', {
+    query: `mutation($input:CreateCommitOnBranchInput!){
+      createCommitOnBranch(input:$input){commit{oid url}}
+    }`,
+    variables: {
+      input: {
+        branch: { repositoryNameWithOwner: fullName, branchName: branch },
+        expectedHeadOid: sha,
+        message: { headline: fourth },
+        fileChanges: { additions, deletions },
       },
     },
   });

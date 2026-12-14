@@ -1,16 +1,20 @@
 const service = 'steam-client';
 const reconnect = 'steam-presence';
+const routes = {
+  'Account.Status': { path: '/status' },
+  'Friends.List': { path: '/friends' },
+  'Friends.GetPlayer': { path: '/player', player: true },
+  'Friends.ListRequests': { path: '/friend-requests', access: 'owner-dm' },
+  'Friends.AcceptNext': { path: '/friend-requests/accept-next', access: 'authorized-conversation' },
+  'Friends.Accept': { path: '/friend-requests/accept', player: true, access: 'owner-dm' },
+  'Friends.Decline': { path: '/friend-requests/decline', player: true, access: 'owner-dm' },
+};
 
 export default {
   name: 'steam_client',
   apply(ctx) {
     async function get(path) {
       return read(path, await ctx.service.get(service, path));
-    }
-    async function forPlayer(path, steamId) {
-      if (typeof steamId !== 'string' || !/^\d{17}$/.test(steamId))
-        throw new TypeError('Expected a SteamID64 string');
-      return read(path, await ctx.service.post(service, path, { steamId }));
     }
     function read(path, response) {
       const data = JSON.parse(response.body);
@@ -23,16 +27,30 @@ export default {
       return { steamId, status };
     }
     ctx.set('steam', {
-      status: accountStatus,
-      friends: () => get('/friends'),
-      player: steamId => forPlayer('/player', steamId),
-      friendRequests: () => get('/friend-requests'),
-      async acceptNextFriendRequest() {
-        const path = '/friend-requests/accept-next';
-        return read(path, await ctx.service.post(service, path, {})).accepted;
+      async list(filter = '') {
+        return Object.keys(routes).filter(name => name.toLowerCase().includes(filter.toLowerCase())).sort();
       },
-      acceptFriendRequest: steamId => forPlayer('/friend-requests/accept', steamId),
-      declineFriendRequest: steamId => forPlayer('/friend-requests/decline', steamId),
+      async describe(method) {
+        if (typeof method !== 'string' || !Object.hasOwn(routes, method)) throw Error('unknown_method');
+        const { player, access } = routes[method];
+        return { method, parameters: player ? { steamId: 'uint64-string' } : {}, ...(access && { access }) };
+      },
+      async call(method, parameters = {}) {
+        if (typeof method !== 'string' || !Object.hasOwn(routes, method)) throw Error('unknown_method');
+        const { path, player } = routes[method];
+        if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) ||
+            Object.keys(parameters).some(key => !player || key !== 'steamId'))
+          throw new TypeError('invalid_parameters');
+        if (player) {
+          const { steamId } = parameters;
+          if (typeof steamId !== 'string' || !/^\d{17}$/.test(steamId))
+            throw new TypeError('Expected a SteamID64 string');
+          return read(path, await ctx.service.post(service, path, { steamId }));
+        }
+        if (method === 'Account.Status') return accountStatus();
+        if (method === 'Friends.AcceptNext') return read(path, await ctx.service.post(service, path, {}));
+        return get(path);
+      },
     });
 
     ctx.command('steam-account [action]', 'Steam 登录授权与退出', {

@@ -1,16 +1,7 @@
+import { rpc } from './rpc.mjs';
+
 const publicApi = 'https://api.github.com/repos';
 const gateway = process.env.LXBOT_SECRET_GATEWAY;
-
-function identifier(value) {
-  if (typeof value !== 'string' || !/^[\w.-]+$/.test(value) || value === '.' || value === '..')
-    throw new TypeError('Invalid GitHub repository or owner');
-  return value;
-}
-
-function positive(value) {
-  if (!Number.isSafeInteger(value) || value < 1) throw new TypeError('Expected a positive integer');
-  return value;
-}
 
 async function readJson(url, { method = 'GET', body } = {}) {
   const response = await fetch(url, {
@@ -68,36 +59,11 @@ export function createClient(request = readJson, bridge = gateway) {
     return { authenticated: true, id, login };
   }
 
-  async function get(url) {
-    const parsed = new URL(url);
-    if (!url.startsWith(publicApi + '/') || parsed.href !== url || parsed.hash)
-      throw new TypeError('Invalid GitHub repository URL');
-    const [, , owner, repo, ...parts] = parsed.pathname.split('/');
-    identifier(owner);
-    identifier(repo);
-    const resource = parts.join('/') + parsed.search;
-    if (resource && resource !== 'languages' && resource !== 'releases/latest' &&
-        !/^(issues|pulls)(\/\d+|\?page=\d+)$/.test(resource) &&
-        !/^discussions\/\d+$/.test(resource) && !/^commits\/[a-f0-9]+$/i.test(resource) &&
-        !/^releases\/tags\/[^/?#]+$/.test(resource))
-      throw new TypeError('Invalid GitHub resource');
-    return request(url);
-  }
-  const root = (owner, repo) => `${publicApi}/${identifier(owner)}/${identifier(repo)}`;
-  return {
-    status,
-    api,
-    get,
-    repo: (owner, repo) => get(root(owner, repo)),
-    issues: (owner, repo, page = 1) => get(`${root(owner, repo)}/issues?page=${positive(page)}`),
-    pulls: (owner, repo, page = 1) => get(`${root(owner, repo)}/pulls?page=${positive(page)}`),
-    issue: (owner, repo, number) => get(`${root(owner, repo)}/issues/${positive(number)}`),
-    pull: (owner, repo, number) => get(`${root(owner, repo)}/pulls/${positive(number)}`),
-    release(owner, repo, tag) {
-      if (tag !== undefined && (typeof tag !== 'string' || !tag)) throw new TypeError('Expected a tag');
-      return get(`${root(owner, repo)}/releases/${tag === undefined ? 'latest' : 'tags/' + encodeURIComponent(tag)}`);
-    },
-  };
+  const preview = rpc(
+    path => request(`https://api.github.com${path}`),
+    op => op.method === 'GET' && op.path.startsWith('/repos/{owner}/{repo}'),
+  );
+  return { ...rpc(api), status, public: preview };
 }
 
 export default {

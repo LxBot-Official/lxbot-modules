@@ -65,7 +65,7 @@ test('other plugins use the shared service without account controls', async t =>
     name: 'reader',
     inject: { steam: { required: false } },
     apply(context) {
-      context.command('read-account').action(async () => JSON.stringify(await context.steam.status()));
+      context.command('read-account').action(async () => JSON.stringify(await context.steam.call('Account.Status')));
     },
   });
   const result = await ctx.command('/read-account');
@@ -103,11 +103,12 @@ test('consumers receive player presence, game details and incoming requests via 
     apply(context) {
       context.command('read-players').action(async () => {
         const steam = context.steam;
-        const friends = await steam.friends();
-        const requests = await steam.friendRequests();
-        return JSON.stringify([friends, await steam.player(friends[0].steamId), requests,
-          await steam.acceptFriendRequest(requests[0].steamId),
-          await steam.declineFriendRequest(requests[0].steamId)]);
+        const friends = await steam.call('Friends.List');
+        const requests = await steam.call('Friends.ListRequests');
+        const target = { steamId: requests[0].steamId };
+        return JSON.stringify([friends, await steam.call('Friends.GetPlayer', { steamId: friends[0].steamId }), requests,
+          await steam.call('Friends.Accept', target),
+          await steam.call('Friends.Decline', target)]);
       });
     },
   });
@@ -118,11 +119,11 @@ test('consumers receive player presence, game details and incoming requests via 
 test('numeric IDs and unavailable data cannot turn into a different player or empty lists', async t => {
   const { ctx, calls } = await fixture(t);
   const steam = ctx.ctx.get('steam');
-  await assert.rejects(steam.player(Number('76561197960265851')), /SteamID64/);
-  await assert.rejects(steam.acceptFriendRequest(undefined), /SteamID64/);
+  await assert.rejects(steam.call('Friends.GetPlayer', { steamId: Number('76561197960265851') }), /SteamID64/);
+  await assert.rejects(steam.call('Friends.Accept'), /SteamID64/);
   assert.equal(calls.length, 0);
   ctx.mockService('steam-client', () => ({ status: 409, body: '{"error":"friends_syncing"}' }));
-  await assert.rejects(steam.friends(), /friends_syncing/);
+  await assert.rejects(steam.call('Friends.List'), /friends_syncing/);
 });
 
 test('automatic acceptance neither selects nor discloses a user', async t => {
@@ -132,6 +133,6 @@ test('automatic acceptance neither selects nor discloses a user', async t => {
       assert.deepEqual(req, { method: 'POST', path: '/friend-requests/accept-next', body: '{}' });
       return { status: 200, body: JSON.stringify({ accepted }) };
     });
-    assert.equal(await ctx.ctx.get('steam').acceptNextFriendRequest(), accepted);
+    assert.deepEqual(await ctx.ctx.get('steam').call('Friends.AcceptNext'), { accepted });
   }
 });

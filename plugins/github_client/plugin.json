@@ -1,6 +1,6 @@
 {
   "name": "github_client",
-  "description": "全局 GitHub 账号。ctx.github.status() 验证登录，返回 {authenticated,id?,login?}。ctx.github.api('/user/repos', {method:'POST',body:{name,private:true}}) 等可按账号授权操作 REST 和 GraphQL，支持 GET、POST、PUT、PATCH、DELETE。返回 JSON，204 返回 null。公开预览用 repo、issues、pulls、issue、pull、release，不带身份。详见 github 技能。",
+  "description": "ctx.github.list('repos.') 搜索方法，describe('repos.get') 查看参数，await ctx.github.call('repos.get',{owner,repo}) 调用。路径参数平铺，查询用 query，请求体用 body。call('graphql',{query,variables}) 支持 GraphQL。status() 验证登录。群聊公开预览用 ctx.github.public.call 匿名读取仓库。详见 github 技能。",
   "entry": "index.mjs",
   "test": "test.mjs"
 }

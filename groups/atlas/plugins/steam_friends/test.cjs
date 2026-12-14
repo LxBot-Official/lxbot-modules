@@ -19,10 +19,11 @@ test("incoming Steam invitations are accepted silently with broadcasts off and r
     name: "invitation_fixture",
     apply(ctx) {
       ctx.set("steam", {
-        async acceptNextFriendRequest() {
+        async call(method) {
+          assert.equal(method, "Friends.AcceptNext");
           calls++;
           if (calls === 2) throw new Error("not_online");
-          return calls === 1;
+          return { accepted: calls === 1 };
         },
       });
     },
@@ -3155,7 +3156,8 @@ test("SteamKit2 joins only requested string IDs, batches missing users, preserve
   const ids = sampleList(12).map(x => x.steamId64);
   let calls = 0;
   const batches = [];
-  const read = createPresenceReader({ steam: { friends: async () => {
+  const read = createPresenceReader({ steam: { call: async method => {
+    assert.equal(method, "Friends.List");
     calls++;
     const states = ["Offline", "Online", "Busy", "Away", "Snooze", "LookingToTrade", "LookingToPlay", "Invisible"];
     return [null, live(user2, { name: "SECRET", game: liveGame("570", "UNBOUND") }),
@@ -3192,7 +3194,7 @@ test("SteamKit2 names require the same complete CGameID, including 64-bit shortc
   const games = [liveGame("730",null), liveGame("42", " "), liveGame("570",null),
     { gameId: shortcut, appId: 1, name: null }, { gameId: null, appId: "123", name: "Title" },
     liveGame("2835570",null), liveGame("620", "Exact"), liveGame("11", null)];
-  const read = createPresenceReader({ steam: { friends: () => games.map((game,i) => live(ids[i], {game})) } },
+  const read = createPresenceReader({ steam: { call: () => games.map((game,i) => live(ids[i], {game})) } },
     createSummaryReader({fetchSummaries: async url => {
       requests.push(batchIds(url));
       return summariesResponse([player(ids[0], { gameid: "730", gameextrainfo: "Web Name" }),
@@ -3220,22 +3222,22 @@ test("SteamKit2 syncing, errors, stalls, duplicates, partial rows and absent inj
   }}), { friendsTimeoutMs: 35 });
   const keep = setTimeout(()=>{}, 1000);
   try {
-    for (const steam of [undefined,{}, { friends: () => {throw new Error("private service error");} },
-      {friends:async()=>{throw new Error("friends_syncing");}}, {friends:()=>new Promise(()=>{})},
+    for (const steam of [undefined,{}, { call: () => {throw new Error("private service error");} },
+      {call:async()=>{throw new Error("friends_syncing");}}, {call:()=>new Promise(()=>{})},
       ...[null, {friends:[]}, [], [live(user1), live(user1)], [live(user1,{presence:"Missing"})],
         [live(user1,{game:{}})], [live(user1,{game:{gameId:"18446744073709551616",appId:42}})],
         [live(user1,{game:{gameId:9007199254740992,name:"unsafe"}})], [live(user1,{game:{gameId:"123&x"}})]
-      ].map(value=>({friends:()=>value}))]) {
+      ].map(value=>({call:()=>value}))]) {
       ctx.steam=steam;
       const result=await read([user1,user1]);
       assert.equal(result.get(user1).status,"private");assert.equal(result.get(user1).gameName,null);
       assert.deepEqual(requests.pop(),[user1]);
     }
     let late=0;
-    ctx.steam={ friends:()=>{late++;return [];} };
+    ctx.steam={ call:()=>{late++;return [];} };
     assert.equal((await read([user1],AbortSignal.abort())).get(user1).error,"timeout");
     assert.equal(late,0);assert.equal(requests.length,0);
-    ctx.steam={ friends:()=>[live(user1,{ game:liveGame("570",null) })] };
+    ctx.steam={ call:()=>[live(user1,{ game:liveGame("570",null) })] };
     const names = createPresenceReader(ctx,createSummaryReader({fetchSummaries:()=>new Promise(()=>{})}),{nameTimeoutMs:30});
     assert.equal((await names([user1])).get(user1).gameName,"AppID 570");
   } finally {clearTimeout(keep);}
@@ -3248,7 +3250,7 @@ test("SteamKit2 SDK list and buttons, aliases, find by reply or mention, filtere
   const calls = [], renders = [];
   let rosterCalls = 0, verify = false;
   const extra = live(user1,{ name:"SECRET", game:liveGame("14", "UNBOUND") });
-  await harness.load(steamProvider({ friends:async()=>{
+  await harness.load(steamProvider({ call:async()=>{
     rosterCalls++;
     return [extra, ...rows.slice(1).map((row,i)=>live(row.steamId64,{ presence:i===0?"Away":"Online",
       game: i===0 ? null : liveGame("730","Playing") }))];
@@ -3287,7 +3289,7 @@ test("SteamKit2 SDK list and buttons, aliases, find by reply or mention, filtere
 test("SteamKit2 poll keeps one timer across renames and transient Web conflicts, confirms exits and deduplicates wake deliveries", async t => {
   const webRequests = [], events = [];
   let rosterCalls = 0, gameNow = liveGame("730","Start"), online = true, api = null;
-  const steam = {friends:async()=>{
+  const steam = {call:async()=>{
     rosterCalls++;
     if (!online) throw new Error("syncing");
     return [live(user1, {game:gameNow}), live(sampleList(1)[0].steamId64,{ name:"SECRET",game:liveGame("123","UNBOUND") })];
@@ -3346,7 +3348,7 @@ test("SteamKit2 poll keeps one timer across renames and transient Web conflicts,
 
 test("SteamKit2 interrupted shortcut delivery and a later title update have one identity, distinct CGameIDs switch", async t => {
   let current = { gameId:String(0xafbbccdd02000001n), appId:1, name:"Shortcut" };
-  const steam={friends:async()=>[live(user1,{game:current})]};
+  const steam={call:async()=>[live(user1,{game:current})]};
   const config=tickConfig(async()=>summariesResponse([]));
   const h=await pollingHarness(t,{steam,config});
   const ac=new AbortController();
@@ -3366,7 +3368,7 @@ test("SteamKit2 interrupted shortcut delivery and a later title update have one 
 test("SteamKit2 poll timeout, private fallback, fresh baseline and unavailable API cannot fabricate an exit", async t => {
   let value = [live(user1,{game:liveGame()})];
   let visibility = 1;
-  const steam={friends:async()=>value};
+  const steam={call:async()=>value};
   const config={...tickConfig(async()=>summariesResponse(visibility?
     [player(user1,{communityvisibilitystate:visibility,...game})]:[])),friendsTimeoutMs:20};
   const h=await pollingHarness(t,{steam,config});
@@ -3388,7 +3390,7 @@ test("SteamKit2 poll timeout, private fallback, fresh baseline and unavailable A
 test("SteamKit2 invitation migration restores the existing group wake once per release across hosts, independent of watch", async t => {
   const paths=makeTmpPaths(t);
   let accepts=0;
-  const steam={acceptNextFriendRequest:async()=>{accepts++;return true;},friends:async()=>[]};
+  const steam={call:async method=>{assert.equal(method,"Friends.AcceptNext");accepts++;return {accepted:true};}};
   const previous="08b1cacc7a226316490c1fd08653a4cc3ca11a8bc744ed64a6c26a7ac8d0c48b";
   fs.writeFileSync(paths.statePath,JSON.stringify({watchEnabled:false,snapshots:{keep:{onlineState:"online"}},
     poll:{ initializedRevision:previous }}));
@@ -3421,7 +3423,7 @@ test("SteamKit2 invitation migration restores the existing group wake once per r
 test("SteamKit2 invitation migration and enabled poll both re-arm, then survive watch changes and another host",async t=>{
   const paths=makeTmpPaths(t);
   let accepts=0;
-  const steam={acceptNextFriendRequest:async()=>{accepts++;},friends:async()=>[]};
+  const steam={call:async method=>{if(method==="Friends.List")return [];accepts++;return {accepted:false};}};
   const opts={paths,steam,config:tickConfig(async()=>summariesResponse([])),init:false,revision:"new"};
   fs.writeFileSync(paths.statePath,JSON.stringify({watchEnabled:true,poll:{initializedRevision:"old"},invitationRevision:"old"}));
   const h=await pollingHarness(t,opts);
@@ -3437,7 +3439,7 @@ test("SteamKit2 detail/list and image or text status delivery recheck a binding 
   const paths=makeTmpPaths(t), h=await createTestContext(), rows=sampleList(1);
   t.after(()=>h.dispose());
   let atRender=false, fail=false;
-  await h.load(steamProvider({friends:async()=>{
+  await h.load(steamProvider({call:async()=>{
     if(!atRender) writeList(paths,[]);
     return [live(rows[0].steamId64,{name:"SECRET",game:liveGame("730","UNBOUND")})];
   }}));

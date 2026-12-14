@@ -49,8 +49,8 @@ async function selectedFriends(ctx, ids, parent, timeoutMs) {
   if (!wanted.size || parent?.aborted) return result;
   try {
     const steam = ctx.steam;
-    if (typeof steam?.friends !== "function") return result;
-    const roster = await bounded(() => steam.friends(), deadline(parent, timeoutMs));
+    if (typeof steam?.call !== "function") return result;
+    const roster = await bounded(() => steam.call("Friends.List"), deadline(parent, timeoutMs));
     if (!Array.isArray(roster)) return result;
     const seen = new Set();
     for (const row of roster) {

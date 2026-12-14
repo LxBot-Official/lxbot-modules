@@ -436,58 +436,60 @@ function parseOpenGraphCard(html, target) {
   };
 }
 
-async function fetchCardData(target, { requestJson = fetchGitHubJson, requestHtml = url => fetchBuffer(url).then(b => b.toString('utf8')) } = {}) {
+async function fetchCardData(target, { preview, requestJson = fetchGitHubJson, requestHtml = url => fetchBuffer(url).then(b => b.toString('utf8')) } = {}) {
   const base = `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}`;
+  const read = (method, suffix, params) => preview
+    ? preview.call(method, { owner: target.owner, repo: target.repo, ...params })
+    : requestJson(base + suffix);
+  const pull = () => read('pulls.get', `/pulls/${target.number}`, { pull_number: target.number });
+  const latest = () => read('repos.get-latest-release', '/releases/latest');
+  async function repository() {
+    const [repoData, langData] = await Promise.all([
+      read('repos.get', ''),
+      read('repos.list-languages', '/languages').catch(() => null)
+    ]);
+    return normalizeRepoPayload(repoData, langData);
+  }
 
   try {
-    if (target.type === 'repo') {
-      const [repoData, langData] = await Promise.all([
-        requestJson(base),
-        requestJson(`${base}/languages`).catch(() => null)
-      ]);
-      return normalizeRepoPayload(repoData, langData);
-    }
+    if (target.type === 'repo') return await repository();
 
     if (target.type === 'issue') {
-      const issueData = await requestJson(`${base}/issues/${target.number}`);
+      const issueData = await read('issues.get', `/issues/${target.number}`, { issue_number: target.number });
       if (issueData && issueData.pull_request) {
-        const prData = await requestJson(`${base}/pulls/${target.number}`);
+        const prData = await pull();
         return normalizePrPayload(prData, target.owner, target.repo);
       }
       return normalizeIssuePayload(issueData, target.owner, target.repo);
     }
 
     if (target.type === 'pr') {
-      const prData = await requestJson(`${base}/pulls/${target.number}`);
+      const prData = await pull();
       return normalizePrPayload(prData, target.owner, target.repo);
     }
 
     if (target.type === 'release') {
       if (target.tag) {
         const [relData, latestData] = await Promise.all([
-          requestJson(`${base}/releases/tags/${encodeURIComponent(target.tag)}`),
-          requestJson(`${base}/releases/latest`).catch(() => null)
+          read('repos.get-release-by-tag', `/releases/tags/${encodeURIComponent(target.tag)}`, { tag: target.tag }),
+          latest().catch(() => null)
         ]);
         const isLatest = Boolean(latestData && latestData.id && latestData.id === relData.id);
         return normalizeReleasePayload(relData, target.owner, target.repo, { isLatest });
       }
       try {
-        const relData = await requestJson(`${base}/releases/latest`);
+        const relData = await latest();
         return normalizeReleasePayload(relData, target.owner, target.repo, { isLatest: true });
       } catch (err) {
         if (err?.statusCode === 404) {
-          const [repoData, langData] = await Promise.all([
-            requestJson(base),
-            requestJson(`${base}/languages`).catch(() => null)
-          ]);
-          return normalizeRepoPayload(repoData, langData);
+          return await repository();
         }
         throw err;
       }
     }
 
     if (target.type === 'commit') {
-      const commitData = await requestJson(`${base}/commits/${target.sha}`);
+      const commitData = await read('repos.get-commit', `/commits/${target.sha}`, { ref: target.sha });
       return normalizeCommitPayload(commitData, target.owner, target.repo);
     }
 
@@ -556,6 +558,7 @@ async function hydrateCardAssets(card, { cacheDir = '/workspace/cache', requestB
 }
 
 async function generateCard(input, {
+  preview,
   requestJson = fetchGitHubJson,
   requestBuffer = fetchBuffer,
   requestHtml,
@@ -579,7 +582,7 @@ async function generateCard(input, {
   }
 
   const htmlFetcher = requestHtml || (url => requestBuffer(url, { timeoutMs: 8000 }).then(b => b.toString('utf8')));
-  const card = await fetchCardData(target, { requestJson, requestHtml: htmlFetcher });
+  const card = await fetchCardData(target, { preview, requestJson, requestHtml: htmlFetcher });
   await hydrateCardAssets(card, { cacheDir, requestBuffer });
 
   const { png, width, height } = await renderCard(card);
@@ -613,7 +616,7 @@ function apply(ctx, config = {}) {
     if (!target) return next();
 
     const run = async () => {
-      const result = await generateCard({ url: extracted }, { requestJson: ctx.github?.get, ...config });
+      const result = await generateCard({ url: extracted }, { preview: ctx.github?.public, ...config });
       if (result.type !== 'image' || !result.path) return;
       return h.image(result.path);
     };

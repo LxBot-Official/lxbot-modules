@@ -47,7 +47,6 @@ async function setup(context) {
   };
   add('manifest.json', serialize(index));
   const fullName = `bot/${repository.name}`;
-  const base = `/repos/${fullName}`;
   const writes = [];
   const repo = {
     id: repository.id,
@@ -58,22 +57,28 @@ async function setup(context) {
   const github = {
     head,
     status: async () => ({ authenticated: true, id: 42, login: 'bot' }),
-    async api(path, options) {
-      if (path === base) return repo;
-      if (path.startsWith(base + '/git/ref/heads/')) return { object: { sha: this.head } };
-      if (path.startsWith(base + '/git/trees/')) return { tree, truncated: false };
-      if (path.startsWith(base + '/git/blobs/')) {
+    async call(method, options) {
+      if (method !== 'graphql') {
+        assert.equal(options.owner, 'bot');
+        assert.equal(options.repo, repository.name);
+      }
+      if (method === 'repos.get') return repo;
+      if (method === 'git.get-ref') {
+        assert.match(options.ref, /^heads\//);
+        return { object: { sha: this.head } };
+      }
+      if (method === 'git.get-tree') return { tree, truncated: false };
+      if (method === 'git.get-blob') {
         return {
           encoding: 'base64',
-          content: contents.get(path.split('/').at(-1)).toString('base64'),
+          content: contents.get(options.file_sha).toString('base64'),
         };
       }
-      assert.equal(options?.method, 'POST');
-      writes.push(options.body);
-      if (path === base + '/git/refs')
+      writes.push(method === 'graphql' ? options : options.body);
+      if (method === 'git.create-ref')
         return { ref: options.body.ref, object: { sha: options.body.sha } };
-      if (path === base + '/pulls') return { number: 7 };
-      assert.equal(path, '/graphql');
+      if (method === 'pulls.create') return { number: 7 };
+      assert.equal(method, 'graphql');
       return this.error
         ? { errors: [{ type: 'STALE_DATA' }] }
         : { data: { createCommitOnBranch: { commit: { oid: newer } } } };
@@ -246,22 +251,22 @@ test('keeps runtime state, traversal and private resources out of managed paths'
 
 test('retries a transient read but never repeats a write or an authorization failure', async (context) => {
   const { cli, github } = await setup(context);
-  const request = github.api.bind(github);
+  const request = github.call.bind(github);
   let reads = 0;
   let writes = 0;
   const outage = Object.assign(Error('upstream'), { statusCode: 502 });
-  github.api = async (path, options) => {
-    if (options?.method === 'POST') {
+  github.call = async (method, options) => {
+    if (method === 'git.create-ref') {
       writes++;
       throw outage;
     }
     if (++reads === 1) throw outage;
-    return request(path, options);
+    return request(method, options);
   };
   await assert.rejects(cli('branch', 'fix/card', head), /upstream/);
   assert.equal(reads, 2);
   assert.equal(writes, 1);
-  github.api = async () => {
+  github.call = async () => {
     reads++;
     throw Object.assign(Error('denied'), { statusCode: 403 });
   };

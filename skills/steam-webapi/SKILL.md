@@ -5,7 +5,7 @@ description: 用 Steam Web API 只读查询软糖自己的 Steam 资料、好友
 
 # Steam 资料和好友
 
-查询自己的信息时，先用 `services` 请求 `{"action":"request","name":"steam-client","request":{"method":"GET","path":"/status"}}`。`steamId` 为空时表明当前未绑定。
+插件通过 `await ctx.steam.call('Account.Status')` 获取当前身份，通过 `await ctx.steam.call('Friends.List')` 获取在线好友状态，详见 `steamkit` 技能。在工具中用 `services` 请求 `{"action":"request","name":"steam-client","request":{"method":"GET","path":"/status"}}`。`steamId` 为空时表明当前未绑定。
 
 在当前会话沙箱运行 `node /agent/current/global/skills/steam-webapi/steam.mjs` 加以下参数。
 
