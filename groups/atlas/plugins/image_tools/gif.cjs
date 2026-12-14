@@ -86,7 +86,6 @@ function timeline(ticks, rate) {
   let total = 0;
   const ends = ticks.map(n => Math.round((total += n) / rate));
   const end = ends.at(-1);
-  if (end < 2 * MIN_TICKS) throw new GifError('这个倍速下整段动画不足 40 毫秒，请调低倍速。');
   const selected = [{ index: 0, start: 0 }];
   for (let i = 1; i < ticks.length; i++) {
     const earliest = selected.at(-1).start + MIN_TICKS;
@@ -94,6 +93,11 @@ function timeline(ticks, rate) {
     if (ends[i - 1] < earliest && ends[i] <= earliest) continue;
     const start = Math.min(end - MIN_TICKS, Math.max(earliest, ends[i - 1]));
     selected.push({ index: i, start });
+  }
+  // A target just below 40 ms can round up to four ticks. Use the full
+  // motion range even in that case, or if sampling leaves only one frame.
+  if (total / rate < 2 * MIN_TICKS || selected.length < 2) {
+    return [{ index: 0, delay: MIN_TICKS }, { index: ticks.length - 1, delay: MIN_TICKS }];
   }
   return selected.map(({ index, start }, i) => {
     const delay = (selected[i + 1]?.start ?? end) - start;
@@ -132,7 +136,9 @@ async function transform(source, rate, signal) {
   checkRate(rate);
   const { width, height, frames, loop } = inspect(source);
   if (frames.length < 2) throw new GifError('这张 GIF 只有一帧，请换一张多帧动图。');
-  const plan = rate === 1 ? null : timeline(frames.map(f => f.ticks), rate);
+  const ticks = frames.map(f => f.ticks);
+  const clamped = ticks.reduce((sum, n) => sum + n, 0) / rate < 2 * MIN_TICKS;
+  const plan = rate === 1 && !clamped ? null : timeline(ticks, rate);
   signal?.throwIfAborted();
   const stride = width * height * 4;
   let rgba;
@@ -149,6 +155,18 @@ async function transform(source, rate, signal) {
   signal?.throwIfAborted();
   if (!plan) return source;
   if (plan.length === frames.length) return retime(source, frames, plan);
+
+  // A looping gesture may return to its initial pose. Prefer the last
+  // distinct pose to two identical endpoints when clamping to two frames.
+  if (clamped) {
+    const first = rgba.subarray(0, stride);
+    for (let i = frames.length - 1; i > 0; i--) {
+      if (!first.equals(rgba.subarray(i * stride, (i + 1) * stride))) {
+        plan[1].index = i;
+        break;
+      }
+    }
+  }
 
   // Compact the fully rendered frames in place. Discarding compressed delta
   // blocks directly would leave stale pixels or omit changes on later frames.

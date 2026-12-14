@@ -71,7 +71,7 @@ function readJsonFileOrNull(filePath) {
 function loadRecords(dataPath) {
   const parsed = readJsonFileOrNull(dataPath);
   if (!parsed || typeof parsed !== "object") {
-    return { version: 1, records: {} };
+    return { version: 1, records: {}, alts: {} };
   }
   const records =
     parsed.records && typeof parsed.records === "object" && !Array.isArray(parsed.records)
@@ -80,6 +80,7 @@ function loadRecords(dataPath) {
   return {
     version: 1,
     records: { ...records },
+    alts: { ...parsed.alts },
   };
 }
 
@@ -87,6 +88,7 @@ function saveRecords(dataPath, data) {
   atomicWriteJson(dataPath, {
     version: 1,
     records: data?.records && typeof data.records === "object" ? data.records : {},
+    ...(Object.keys(data?.alts || {}).length && { alts: data.alts }),
   });
 }
 
@@ -166,6 +168,7 @@ module.exports = {
   DEFAULT_RENDERS_DIR,
   resolvePaths,
   atomicWriteJson,
+  readJsonFileOrNull,
   loadRecords,
   saveRecords,
   loadState,

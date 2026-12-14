@@ -1,0 +1,5 @@
+{
+  "description": "舞萌 DX 国服曲库与单曲 Rating。通过落雪咖啡屋公开数据搜索曲名、别名和曲师，查定数、谱师、物量，按难度、类型和版本筛选练习谱面。",
+  "command": "node",
+  "args": ["/agent/current/conversation/mcp/maimai/server.mjs"]
+}

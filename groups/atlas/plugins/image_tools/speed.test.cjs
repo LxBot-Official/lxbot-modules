@@ -79,6 +79,43 @@ test('slash command, file attachments, direct GIF preferred, one native image', 
   assert.deepEqual(delays(await imageResult(direct)), [40, 80]);
 });
 
+test('short 160 ms GIF at 8x or 10x sends two 20 ms frames with the original first and last poses', async t => {
+  const { ctx, image } = await harness(t);
+  const source = fixture({ ticks: [4, 4, 4, 4], loop: 3 });
+  await fs.writeFile(image.path, source);
+  const pixels = await rgba(source);
+  const expected = Buffer.concat([pixels.subarray(0, 12), pixels.subarray(-12)]);
+  for (const result of [
+    await ctx.message('倍速 8', { images: [image] }),
+    await ctx.command('/倍速 10', { images: [{ ...image, quoted: true }] }),
+  ]) {
+    const output = await imageResult(result);
+    assert.deepEqual(delays(output), [2, 2]);
+    assert.deepEqual(await rgba(output), expected);
+    assert.equal((await sharp(output).metadata()).loop, (await sharp(source).metadata()).loop);
+  }
+});
+
+test('clamp includes sub-40 ms rounding, keeps normal 40 ms sampling and retimes two-frame GIFs', async () => {
+  assert.deepEqual(timeline([5, 5, 5], 4), [{ index: 0, delay: 2 }, { index: 2, delay: 2 }]);
+  assert.deepEqual(timeline([4, 4, 4, 4], 4).map(f => f.index), [0, 2]);
+  for (const [ticks, rate] of [[[4, 4], 4], [[1, 1], 10], [[1, 2], 1]]) {
+    const source = fixture({ ticks });
+    const output = await transform(source, rate);
+    assert.deepEqual(delays(output), [2, 2]);
+    assert.deepEqual(await rgba(output), await rgba(source));
+  }
+});
+
+test('clamping a loop with identical endpoints keeps the intervening motion', async () => {
+  const source = await sharp(Buffer.from([255,0,0, 0,255,0, 255,0,0]), {
+    raw: { width: 1, height: 3, pageHeight: 1, channels: 3 },
+  }).gif({ delay: [40, 40, 40] }).toBuffer();
+  const output = await transform(source, 10);
+  assert.deepEqual(delays(output), [2, 2]);
+  assert.deepEqual(await rgba(output), (await rgba(source)).subarray(0, 8));
+});
+
 test('ordinary chat, bare presets without media, and quoted text pass through', async t => {
   const { ctx, image } = await harness(t);
   for (const text of ['加速', '减速', '倍速4', '倍速 0.5']) {
@@ -166,7 +203,6 @@ test('bound frame count, canvas, area, unrepresentable duration and bad GIF bloc
   assert.throws(() => inspect(tooWide), /4096/);
   const huge = fixture(); huge.writeUInt16LE(4096, 6); huge.writeUInt16LE(4096, 8);
   assert.throws(() => inspect(huge), /4800/);
-  assert.throws(() => timeline([4,4], 4), /40 毫秒/);
   assert.throws(() => timeline([65535, 4], 0.5), /上限/);
   const bad = fixture(); bad[inspect(bad).frames[0].image + 10] = 0;
   await assert.rejects(transform(bad, 2), /损坏/);

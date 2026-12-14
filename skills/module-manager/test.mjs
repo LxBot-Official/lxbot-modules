@@ -283,3 +283,88 @@ test('creates a branch at the selected revision and proposes a draft pull reques
     { head: 'fix/card', base: 'main', title: 'Fix card', draft: true },
   ]);
 });
+
+test('status reports untracked live modules, release:<rev> syncs standalone bundles safely, and --record + merge complete in one flow', async (context) => {
+  const { cli, roots, github, writes, add } = await setup(context);
+  await writeFile(join(roots.workspace, '.lxbot-module-group'), 'atlas');
+  const mcpDir = join(roots.workspace, 'current', 'conversation', 'mcp', 'maimai');
+  await mkdir(mcpDir, { recursive: true });
+  await writeFile(join(mcpDir, 'mcp.json'), '{"command":"node"}');
+  await writeFile(join(mcpDir, 'server.mjs'), 'console.log("ok");\n');
+  const rev = 'c'.repeat(64);
+  const relDir = join(roots.workspace, 'current', 'conversation', '.plugin-releases', rev);
+  await mkdir(relDir, { recursive: true });
+  await writeFile(join(relDir, 'plugin.json'), '{"name":"steam_friends"}');
+  await writeFile(join(relDir, 'main.cjs'), 'module.exports = {};\n');
+  await writeFile(join(relDir, 'test.cjs'), 'const secret = "private";\n');
+  add('groups/atlas/plugins/steam_friends/plugin.json', Buffer.from('{"name":"steam_friends"}'));
+  add('groups/atlas/plugins/steam_friends/main.cjs', Buffer.from('old'));
+  add('groups/atlas/plugins/steam_friends/test.cjs', Buffer.from('public-test'));
+  const idx = inventory(new Map(
+    ['plugins/github_client/index.mjs', 'plugins/github_client/plugin.json', 'plugins/github_client/test.mjs',
+     'groups/atlas/plugins/steam_friends/plugin.json', 'groups/atlas/plugins/steam_friends/main.cjs', 'groups/atlas/plugins/steam_friends/test.cjs']
+      .map((p) => [p, hash(Buffer.from(p.startsWith('plugins/') ? 'repo ' + p : p.endsWith('plugin.json') ? '{"name":"steam_friends"}' : p.endsWith('main.cjs') ? 'old' : 'public-test'))]),
+  ));
+  idx.modules['groups/atlas/plugins/steam_friends'].release = {
+    source: 'standalone',
+    revision: 'd'.repeat(64),
+    version: idx.modules['groups/atlas/plugins/steam_friends'].version,
+    separate: ['test.cjs'],
+  };
+  // replace manifest.json in tree
+  const manifestIdx = (await cli('status')).untracked;
+  assert.deepEqual(manifestIdx, ['groups/atlas/mcp/maimai']);
+
+  // --record updates manifest release in same commit as source
+  const planMcp = await cli(
+    'plan',
+    'sync/maimai',
+    'live',
+    '--record',
+    `groups/atlas/mcp/maimai:home:${rev}`,
+    'groups/atlas/mcp/maimai/mcp.json',
+    'groups/atlas/mcp/maimai/server.mjs',
+  );
+  await cli(
+    'push',
+    'sync/maimai',
+    'live',
+    planMcp.digest,
+    'Add maimai MCP',
+    '--record',
+    `groups/atlas/mcp/maimai:home:${rev}`,
+    'groups/atlas/mcp/maimai/mcp.json',
+    'groups/atlas/mcp/maimai/server.mjs',
+  );
+  const manifestAdd = writes.at(-1).variables.input.fileChanges.additions.at(-1);
+  const manifestObj = JSON.parse(Buffer.from(manifestAdd.contents, 'base64'));
+  assert.equal(manifestObj.modules['groups/atlas/mcp/maimai'].release.revision, rev);
+  assert.equal(manifestObj.modules['groups/atlas/mcp/maimai'].release.version, manifestObj.modules['groups/atlas/mcp/maimai'].version);
+
+  // release:<rev> reads standalone bundle and still blocks separate files
+  const origCall = github.call.bind(github);
+  github.call = async (method, options) => {
+    if (method === 'pulls.merge') {
+      writes.push(options.body);
+      return { merged: true, sha: newer };
+    }
+    if (method === 'git.delete-ref') {
+      writes.push({ deleted: options.ref });
+      return {};
+    }
+    return origCall(method, options);
+  };
+  const planBundle = await cli(
+    'plan',
+    'sync/sf',
+    `release:${rev}`,
+    '--record',
+    `groups/atlas/plugins/steam_friends:standalone:${rev}:test.cjs`,
+    'groups/atlas/plugins/steam_friends/main.cjs',
+  );
+  assert.equal(planBundle.changes[0].path, 'groups/atlas/plugins/steam_friends/main.cjs');
+  const merged = await cli('merge', 'sync/sf', 'Sync steam_friends');
+  assert.equal(merged.merged, true);
+  assert.equal(merged.branchDeleted, true);
+  assert.equal(merged.sha, newer);
+});
