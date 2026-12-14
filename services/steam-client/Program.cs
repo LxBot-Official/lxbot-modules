@@ -32,6 +32,7 @@ var gate = new object();
 CancellationTokenSource? session = null;
 Task worker = Task.CompletedTask;
 Friends? friends = null;
+Rpc? rpc = null;
 
 async Task<(string Name, string Token)> Pair(SteamClient client, CancellationToken stop)
 {
@@ -115,6 +116,7 @@ async Task Run(CancellationToken stop)
                         lock (gate)
                         {
                             friends = roster;
+                            rpc = new Rpc(client.GetHandler<SteamUnifiedMessages>()!);
                             status = "online";
                         }
                         attempt = 0;
@@ -157,7 +159,11 @@ async Task Run(CancellationToken stop)
         }
         finally
         {
-            lock (gate) friends = null;
+            lock (gate)
+            {
+                friends = null;
+                rpc = null;
+            }
             if (client != null)
             {
                 if (client.SteamID != null) client.GetHandler<SteamUser>()!.LogOff();
@@ -225,6 +231,23 @@ async Task<(int, object)> Handle(HttpListenerRequest request)
     switch (request.HttpMethod, request.RawUrl)
     {
         case ("GET", "/health"): return (200, new { ok = true });
+        case ("POST", "/rpc"):
+        {
+            var message = await JsonSerializer.DeserializeAsync<RpcRequest>(request.InputStream, cancellationToken: shutdown.Token);
+            Rpc? connection;
+            Task<(int, object)> call;
+            lock (gate)
+            {
+                connection = rpc;
+                call = Rpc.Dispatch(message, connection, status);
+            }
+            var result = await call.WaitAsync(TimeSpan.FromSeconds(10), shutdown.Token);
+            lock (gate)
+            {
+                if (connection != rpc && message?.action == "call") return (503, new { error = "session_changed" });
+                return result;
+            }
+        }
         case ("GET", "/status"):
             lock (gate)
             {

@@ -308,7 +308,7 @@
       }
     },
     "plugins/steam_client": {
-      "version": "ef3f49922feed836973ea3f0435e923c5208787c801c57ccf13106b8bb4e566c",
+      "version": "215b4bb9dd18dbb6def04bce42d6ff86b2cb74310afc64462f712e95082ba5eb",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -321,9 +321,9 @@
         "version": "ef3f49922feed836973ea3f0435e923c5208787c801c57ccf13106b8bb4e566c"
       },
       "files": {
-        "index.mjs": "00279806191e46f7a06091f101f6d6b24cfddbeb",
+        "index.mjs": "ffc0021a0edade8f4bbc84d53547f6447a2b6e57",
         "plugin.json": "74bcd63e5fee11bcde691d657c83f810efd971a7",
-        "rpc.test.mjs": "d7afbb80bae3f3064d7829e22cfdecfb0db6c11c",
+        "rpc.test.mjs": "b0b19ef1841943d6235e64390609bb2b89f215ce",
         "test.mjs": "e285c9f9ac6985a90e0c8c9094dec23bc6e77773"
       }
     },
@@ -460,7 +460,7 @@
       }
     },
     "services/steam-client": {
-      "version": "39b05287ae7a5c946b38b0464302467fcd7a8b7e663452957679a51ccf6a6b18",
+      "version": "6b14544b1f53e316394e08955d9c4e8854cd580bca2353c9fd6f6c63dea19c7e",
       "dependencies": [
         "Node.js 24",
         "bash",
@@ -485,12 +485,13 @@
         "Connection.cs": "1c3b7d423a61d259e980312e5733157a74f40e7d",
         "Friends.cs": "4242999e5100b67925de0d058ce4a1e8e91f8ffc",
         "PrivateState.cs": "04fe7296f62836683980618cf25cd40a7f006d5c",
-        "Program.cs": "7ae7cf3fdd5f4ccf9f3dbedb4b9595d9896f0eed",
-        "StateTests.cs": "eb5aa0eb432fb2bc7ea00940236268a978bec7c8",
+        "Program.cs": "b9e6580200d353ad08b6f17c1ea11ba8edcc6d68",
+        "Rpc.cs": "342d05b0ca1c98ebfbe4a6b9c788dc31b11f0ba0",
+        "StateTests.cs": "65402721c4190cd25b5fed908a5090d9c872d303",
         "qr.cjs": "93db630aa0b002d883479a9f0270d0a97e463e37",
-        "service.json": "cbfc3997e581a0b16a2a218c71362efef06ed6b9",
+        "service.json": "6502ba501732caff741673c1c9954c44e6432d26",
         "start.sh": "e57c636dcb4c7de41e30bce9d293196bf6875f17",
-        "test.mjs": "10db04b0c8595c0b8598a16e86cfca47a45c78a5"
+        "test.mjs": "85c879ffcc312420efbe1ea8095022555674adcb"
       }
     },
     "skills/browser": {
@@ -604,10 +605,7 @@
       }
     },
     "skills/steamkit": {
-      "version": "7770e9ab4d84bce43f6b2d049bd62457dbfda10b4a1623a061995ae9dfc57c67",
-      "files": {
-        "SKILL.md": "93d2a324f1ce5ec31d319e05a9ce2b4b6c9a9d0a"
-      },
+      "version": "5955b6625fbd0f34505e64caa25fa2c77f350c504071428bf20780ba8d5a3594",
       "dependencies": [
         "plugins/steam_client",
         "steam-client (private admission)"
@@ -616,6 +614,9 @@
         "source": "home",
         "revision": "4968b9041c8f5810a66568b3db0c4e204caeec8e368c02c00db17e6c58af4a0a",
         "version": "7770e9ab4d84bce43f6b2d049bd62457dbfda10b4a1623a061995ae9dfc57c67"
+      },
+      "files": {
+        "SKILL.md": "30a6bc9a23dab22a755c3a0697646bf8ca725afb"
       }
     },
     "skills/stickers": {

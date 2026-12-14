@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Threading.Tasks;
@@ -11,6 +12,11 @@ static class StateTests
 {
     public static async Task<int> Run()
     {
+        var request = (CPlayer_GetOwnedGames_Request)Rpc.Decode(typeof(CPlayer_GetOwnedGames_Request),
+            JsonSerializer.SerializeToElement(new { steamid = "76561197960265851", appids_filter = new[] { 730, 440 }, include_appinfo = true }));
+        if (request.steamid != 76561197960265851 || request.appids_filter.Count != 2 ||
+            request.appids_filter[1] != 440 || !request.include_appinfo) throw new Exception("RPC request conversion failed");
+        await TestRpc();
         await TestFriends();
         var directory = Directory.CreateTempSubdirectory();
         var key = RandomNumberGenerator.GetBytes(32);
@@ -60,6 +66,41 @@ static class StateTests
             return 0;
         }
         finally { directory.Delete(true); }
+    }
+
+    static async Task TestRpc()
+    {
+        var client = new SteamClient();
+        var messages = client.GetHandler<SteamUnifiedMessages>()!;
+        var rpc = new Rpc(messages);
+        foreach (var method in new[] { "Player.GetOwnedGames", "Player.GetUserAchievements" })
+        {
+            try
+            {
+                await Rpc.Dispatch(new("call", method, default, null), rpc, "signed_out");
+                throw new Exception("Disconnected SDK call succeeded");
+            }
+            catch (AsyncJobFailedException) { }
+        }
+        foreach (var result in new[] { EResult.OK, EResult.AccessDenied })
+        {
+            var packet = new ClientMsgProtobuf<CPlayer_GetOwnedGames_Response>(EMsg.ServiceMethodResponse);
+            packet.TargetJobID = client.GetNextJobID();
+            packet.ProtoHeader.eresult = (int)result;
+            packet.Body.games.Add(new() { appid = 730, name = "Example" });
+            var reply = (SteamUnifiedMessages.ServiceMethodResponse<CPlayer_GetOwnedGames_Response>)Activator.CreateInstance(
+                typeof(SteamUnifiedMessages.ServiceMethodResponse<CPlayer_GetOwnedGames_Response>),
+                BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public, null,
+                new object[] { new PacketClientMsgProtobuf(packet.MsgType, packet.Serialize()) }, null)!;
+            var (code, body) = await Rpc.Complete(Task.FromResult(reply));
+            if (result == EResult.OK)
+            {
+                if (code != 200 || ((JsonElement)body).GetProperty("games")[0].GetProperty("appid").GetUInt32() != 730)
+                    throw new Exception("Missing SDK response");
+            }
+            else if (code != 502 || JsonSerializer.SerializeToElement(body).GetProperty("error").GetString() != "AccessDenied")
+                throw new Exception("Missing SDK error");
+        }
     }
 
     static async Task TestFriends()

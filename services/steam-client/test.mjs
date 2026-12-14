@@ -62,3 +62,27 @@ test('candidate is offline and has no access to a real account', async () => {
   assert.equal((await request('inbox'))[0], 404);
   for (const path of ['ack', 'send']) assert.equal((await request(path, {}))[0], 404);
 });
+
+test('discovers SDK query methods without a login and validates their actual protobuf fields', async () => {
+  const rpc = body => request('rpc', body);
+  const [status, methods] = await rpc({ action: 'list' });
+  assert.equal(status, 200);
+  assert.ok(methods.includes('Player.GetOwnedGames'));
+  assert.ok(methods.includes('Player.GetUserAchievements'));
+  for (const method of methods) {
+    const [code, info] = await rpc({ action: 'describe', method });
+    assert.equal(code, 200, method);
+    assert.equal(info.method, method);
+    assert.equal(typeof info.parameters, 'object');
+  }
+  const method = 'Player.GetOwnedGames';
+  const [, info] = await rpc({ action: 'describe', method });
+  assert.equal(info.parameters.steamid, 'uint64-string');
+  assert.deepEqual(info.parameters.appids_filter, ['UInt32']);
+  const valid = { steamid: '76561197960265851', appids_filter: [730], include_appinfo: true };
+  assert.deepEqual(await rpc({ action: 'call', method, parameters: valid }), [409, { error: 'not_online', status: 'signed_out' }]);
+  for (const parameters of [{ steamid: 76561197960265850 }, { steamid: '123' }, { extra: 1 }, { appids_filter: [-1] }, { include_appinfo: 'yes' }])
+    assert.equal((await rpc({ action: 'call', method, parameters }))[0], 400);
+  for (const method of ['Player.AddFriend', 'Player.RemoveFriend', 'Econ.GetTradeOfferAccessToken', 'GetType', 'login'])
+    assert.deepEqual(await rpc({ action: 'call', method }), [404, { error: 'unknown_method' }]);
+});

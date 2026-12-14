@@ -23,20 +23,26 @@ export default {
       return data;
     }
     async function accountStatus() {
-      const { steamId, status } = await get('/status');
+      const { steamId, status } = await get(routes['Account.Status'].path);
       return { steamId, status };
+    }
+    async function rpc(action, args) {
+      return read('/rpc', await ctx.service.post(service, '/rpc', { action, ...args }));
     }
     ctx.set('steam', {
       async list(filter = '') {
-        return Object.keys(routes).filter(name => name.toLowerCase().includes(filter.toLowerCase())).sort();
+        const local = Object.keys(routes).filter(name => name.toLowerCase().includes(filter.toLowerCase()));
+        return [...local, ...await rpc('list', { filter })].sort();
       },
       async describe(method) {
-        if (typeof method !== 'string' || !Object.hasOwn(routes, method)) throw Error('unknown_method');
+        if (typeof method !== 'string') throw Error('unknown_method');
+        if (!Object.hasOwn(routes, method)) return rpc('describe', { method });
         const { player, access } = routes[method];
         return { method, parameters: player ? { steamId: 'uint64-string' } : {}, ...(access && { access }) };
       },
       async call(method, parameters = {}) {
-        if (typeof method !== 'string' || !Object.hasOwn(routes, method)) throw Error('unknown_method');
+        if (typeof method !== 'string') throw Error('unknown_method');
+        if (!Object.hasOwn(routes, method)) return rpc('call', { method, parameters });
         const { path, player } = routes[method];
         if (!parameters || typeof parameters !== 'object' || Array.isArray(parameters) ||
             Object.keys(parameters).some(key => !player || key !== 'steamId'))
