@@ -1,0 +1,40 @@
+apt:
+  - gh
+pip: []
+npm:
+  - patchright-core@1.64.3
+  - "@xeet/core@0.1.2"
+  - sharp@0.34.5
+artifacts:
+  - name: browser
+    url: https://cdn.playwright.dev/builds/cft/156.0.8078.4/linux64/chrome-linux64.zip
+    sha256: 43fd31766c7533a02dda2ded5ad50c2f861cd5400be7509c0abad71129f79d79
+    format: zip
+  - name: dotnet
+    url: https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz
+    sha256: 44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123
+    format: tar
+  - name: microsoft-net-compilers-toolset
+    url: https://api.nuget.org/v3-flatcontainer/microsoft.net.compilers.toolset/5.3.0/microsoft.net.compilers.toolset.5.3.0.nupkg
+    sha256: 0a2ed8fe0c8eca636788ea21bed84fd051ab239fe21d59f3cd48aa5f02a4176c
+    format: zip
+  - name: steamkit2
+    url: https://api.nuget.org/v3-flatcontainer/steamkit2/3.5.0/steamkit2.3.5.0.nupkg
+    sha256: 68826f736e93299142cd0e38f6e4e60bc91148a6fa65e9a8359a81952ddab87f
+    format: zip
+  - name: protobuf-net
+    url: https://api.nuget.org/v3-flatcontainer/protobuf-net/3.4.30/protobuf-net.3.4.30.nupkg
+    sha256: 8710c5cf139baa36abe5110d49b90bb0d157db14dedcb37cb6bedf496cf2d7e7
+    format: zip
+  - name: protobuf-net-core
+    url: https://api.nuget.org/v3-flatcontainer/protobuf-net.core/3.4.30/protobuf-net.core.3.4.30.nupkg
+    sha256: fc3ffa4b7add6f005d8ac828e1fe0f1cd765ccfdbd6caa28c3fb0f88483d25f9
+    format: zip
+  - name: zstdsharp-port
+    url: https://api.nuget.org/v3-flatcontainer/zstdsharp.port/0.8.8/zstdsharp.port.0.8.8.nupkg
+    sha256: f6797192deebf4535f0601c2273e750da0c02062e30a3e4a3c4011b9ac22403a
+    format: zip
+  - name: system-io-hashing
+    url: https://api.nuget.org/v3-flatcontainer/system.io.hashing/10.0.12/system.io.hashing.10.0.12.nupkg
+    sha256: d918de044168a48e148a73e84c6db6f8fea570963848dc4c03631aad97958dd1
+    format: zip

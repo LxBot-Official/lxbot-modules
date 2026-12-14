@@ -1,0 +1,8 @@
+{
+  "description": "Fish Audio TTS synthesis service",
+  "command": ["node", "/service/server.cjs"],
+  "port": 3210,
+  "healthPath": "/health",
+  "test": ["node", "/service/test.cjs"],
+  "credentials": ["fish-audio"]
+}

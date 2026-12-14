@@ -1,0 +1,6 @@
+{
+  "name": "steam_client",
+  "description": "可选注入 steam，按需 await ctx.steam 下的方法。status() 返回 {steamId,status}。friends() 返回好友数组，player(steamId) 查询单个玩家。资料含 {steamId,name,avatarHash,presence,game}，presence 如 Online、Offline、Away，game 为 {gameId,appId,name}。不可见或未获取的字段为 null，SteamID64 和 gameId 为字符串。授权的状态插件所在会话可用 acceptNextFriendRequest() 自动同意下一条入站申请，有处理返回 true，无申请返回 false。Owner 私聊作用域可用 friendRequests() 获取收到的申请数组，acceptFriendRequest(steamId) 或 declineFriendRequest(steamId) 处理待处理申请，返回 {steamId,status}。出错抛异常，结果不确定时先重新查询申请。扫码与退出仅限 Owner 私聊。",
+  "entry": "index.mjs",
+  "test": "test.mjs"
+}

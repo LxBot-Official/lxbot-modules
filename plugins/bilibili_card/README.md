@@ -1,0 +1,1 @@
+Bilibili card plugin. Edit this draft and use plugins test/publish. Dependencies are bundled. The old /workspace/scripts files are not the published runtime. Tests run offline; live execution uses the conversation network.

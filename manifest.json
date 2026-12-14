@@ -1,0 +1,617 @@
+{
+  "schema": 2,
+  "modules": {
+    "groups/atlas/plugins/currency": {
+      "version": "9b8e4cc0fc2be693021c84e3d6a90bb8937ef59dfd3043442909a79d9458cede",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "public fiat and digital asset rate APIs"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "f45737a07d0acc755915c7575249a0093f988201dbe9323250bd37aeb4bd3261",
+        "version": "9b8e4cc0fc2be693021c84e3d6a90bb8937ef59dfd3043442909a79d9458cede"
+      },
+      "files": {
+        "currencies.cjs": "4cf8097c61e3caf568ba7e609fc2a3c681d9163d",
+        "main.cjs": "eb18399e3a850a8dbe2cc18ff630a0a9e4f73f9f",
+        "parser.cjs": "a3c1fd5a93c187e83258d9125385713fefa2dd6d",
+        "plugin.json": "9bc11ff8478701a10f09c33a483c5cee19637e62",
+        "rates.cjs": "7717f82ee687ecb6fe46f9d31eaf4abdf71a458c",
+        "test.cjs": "234527c6e7b2de14fcc78bcae9c1c7bb440b2408"
+      }
+    },
+    "groups/atlas/plugins/eye_claude": {
+      "version": "2b531cbffb497beb705d0b47c5374ca99d9afeba13efb9677f072fbd80e9d9a2",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "Python 3",
+        "Pillow",
+        "external renderer (EYE_CLAUDE_SCRIPT)",
+        "curl for URL inputs"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "b1ef1c95463e190371777557628e9de8cf23e815dcfd8be1e071ac0dc1947109",
+        "version": "2b531cbffb497beb705d0b47c5374ca99d9afeba13efb9677f072fbd80e9d9a2",
+        "separate": [
+          "claude_star.py"
+        ]
+      },
+      "files": {
+        "claude_star.py": "15e241ba87e3ebad4a82b9f68d5ba920b44ea489",
+        "main.cjs": "c40af45dedd45e5a8eed41631e6bc2d0e3b94d2b",
+        "plugin.json": "b3dd08000f6e97a98cb5b13a16d11dc368ad3c93",
+        "test.cjs": "049f1c2bc41c1952927aef7ef80edadf990620be"
+      }
+    },
+    "groups/atlas/plugins/image_tools": {
+      "version": "4fd9f974668ea5e535529e219cb9deda5c2768272ac4a30e6f1ac4996f67ae0f",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "sharp 0.34.5",
+        "ffmpeg",
+        "CJK fonts"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "175ec578791830a8be94dba45716d808d3613d4b5472797589ad9d25d50208c4",
+        "version": "4fd9f974668ea5e535529e219cb9deda5c2768272ac4a30e6f1ac4996f67ae0f"
+      },
+      "files": {
+        "catalog.cjs": "688972fcd275282deef4adf136770847f953273f",
+        "effects.test.cjs": "37d49907a6c3a574ae77c18758bbdcb00e29d035",
+        "geometry.cjs": "9e5702df8bfabb1c326dc7247d55071feb6d04a8",
+        "gif.cjs": "27a865cce533c3f906a30f9de4cf78197f704e01",
+        "help.cjs": "56b9ba19bc47749203277fc54fab7113c1be88e1",
+        "help.png": "6a349989c0f6375ababdd985fd9b4f015330d93f",
+        "main.cjs": "4221d3ecd437a4a9d8a9a50db4186317080420c0",
+        "make-help.cjs": "1a7d9c693999d17cf6c1a1b16926905bb4f8b333",
+        "motion.cjs": "80a74ea8883fd58e0f8d5587a68cb003b1127131",
+        "motion.golden.json": "b9fcf1d2a51c852a46014f8ffd72602f013fdf81",
+        "motion.test.cjs": "66eaf828b50715afa569ffcd18853e1f88eb9042",
+        "plugin.json": "9a5b88879871aaf1dffe2e2721a7aed70369322d",
+        "render.cjs": "1deb4f3fc10b2d8eadb9a9c9b6960b1f242fafb0",
+        "speed.cjs": "4235cfe06613a16686c9250a358151642579a702",
+        "speed.test.cjs": "8061b828bfcf12f52c3287a5b2d28148f4799b93",
+        "styles.cjs": "04e2add74e4c2441de3330a24f8b3ebcb47fea96",
+        "symmetry.cjs": "356a58a000515fc5ada2fb34c51f89d2cf13093a",
+        "symmetry.test.cjs": "d385d0cc031be5795f5b32cb65e54a7e5bda8c7a",
+        "test.cjs": "f80e34291609cfd3958b7ba13b3f3512df63a295",
+        "timeline.cjs": "6f9c0831f57d4fd73582bb18d847382856cabb70"
+      }
+    },
+    "groups/atlas/plugins/kop8th": {
+      "version": "1f943ef6766ee80ed063554d6b96f71f9d108ac29ddf6cd4ca12533e858bb905",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "sharp 0.34.5",
+        "patchright-core 1.64.3",
+        "browser",
+        "CJK fonts",
+        "SEGA rankings"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "16269004796d0ff6ad40458ab0f3914c9db5f2fb714666c7a3860341011da49f",
+        "version": "1f943ef6766ee80ed063554d6b96f71f9d108ac29ddf6cd4ca12533e858bb905"
+      },
+      "files": {
+        "ballots.cjs": "d8cb41cdbdf64d9bcb816e62712bc0742c716f6e",
+        "fetcher.cjs": "9cd3eab6962cb532a3d12e181d27fad06a1c24d4",
+        "finalists.cjs": "44465203beceff1d9bc1ece614863976191f6af5",
+        "main.cjs": "4cb4879d5a375488a72a07d3a3bc1a33353b3aa9",
+        "plugin.json": "30dfe5666c37287ebe377cccb60ee9604f1e7723",
+        "predictions.cjs": "64626f4b1e5682cfbc8bafbc05369a50e898e2a5",
+        "renderer.cjs": "a376e8ef71e6f4b41d1e6c6b8979f94571d466c6",
+        "schedule.cjs": "c063bf951f96deebbc164f09dfb3d7f61d478d61",
+        "test.cjs": "cdb393f739dcdb55b42b0aca1822e9b9961041b5"
+      }
+    },
+    "groups/atlas/plugins/music": {
+      "version": "ff5fa94cef2424a008176cdb4ebe899f89f99af8e11626395cb0a43eb423fce9",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "ffmpeg and ffprobe",
+        "public music APIs"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "65161bc5f69cf56a9a202e9fed095a76c947457d9eb412454c940287e2da7fe1",
+        "version": "ff5fa94cef2424a008176cdb4ebe899f89f99af8e11626395cb0a43eb423fce9",
+        "separate": [
+          "sources.cjs",
+          "test.cjs"
+        ]
+      },
+      "files": {
+        "audio.cjs": "6d0fcd4c3109a7ae66c8aaa94d9e6b3f26f6ef24",
+        "main.cjs": "f577fd775e899f051d998b18aa50cb3cc996338e",
+        "plugin.json": "4bcfbd80d8ec6762a93ae4fcd77a89b200841f28",
+        "sources.cjs": "573427cf34163e2d9a626a7a949fee50bf42df05",
+        "test.cjs": "608efaf8c45a0bbce59405e6a396457ffc0fe487"
+      }
+    },
+    "groups/atlas/plugins/steam_friends": {
+      "version": "ab77047426ebf5c6fa5755087041bd242a090a1349df4ba5ad8a2a990e4d7a81",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "optional steam_client",
+        "steam-webapi grant",
+        "Steam public content",
+        "patchright-core 1.64.3",
+        "browser",
+        "system CJK and emoji fonts",
+        "local WOFF2 subsets"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "45329b5695336d06e9139971e2c6deedc5d16ccbbffca0f5972097097decb238",
+        "version": "ab77047426ebf5c6fa5755087041bd242a090a1349df4ba5ad8a2a990e4d7a81",
+        "separate": [
+          "test.cjs"
+        ]
+      },
+      "files": {
+        "card_fonts.cjs": "8047f94c707db096bf1267abaed2c8ff2b8836ec",
+        "fonts/NOTICE.txt": "37f694ef5606236395be0bf889b8705d39ea2437",
+        "fonts/NotoSans.woff2": "71428c1e46209b725cfd5b41ec21745bbafe246c",
+        "fonts/NotoSansArabic.woff2": "00e60624da025be90f1aa8b2277c6bcd40c3f836",
+        "fonts/NotoSansArmenian.woff2": "a804a574cdc666496bbc9485a87f324ed995c605",
+        "fonts/NotoSansCanadianAboriginal.woff2": "8e57ada10687f00a3d83e65aec2ceaf92314ee48",
+        "fonts/NotoSansCoptic.woff2": "056a497a89c3a96a3f94bd39363fd51f92487a19",
+        "fonts/NotoSansGeorgian.woff2": "9ea403fe7d3a9b7809500364fc0799774583030a",
+        "fonts/NotoSansHebrew.woff2": "fb8e30a8e82219dd8a69113ebdfd6adb5a22df17",
+        "fonts/NotoSansKannada.woff2": "a0af0b7683f67bfb9599bb3e28a3e58c672dcb52",
+        "fonts/NotoSansLao.woff2": "fed2fcfd7cecdc93eb26fe469b13f927a8253601",
+        "fonts/NotoSansLisu.woff2": "57170f239adbaf960298f6b1410efea9d5c3d21e",
+        "fonts/NotoSansMath.woff2": "62c6edd57dae82b9799fb804d42049c07f7b32a5",
+        "fonts/NotoSansNKo.woff2": "c50dc3dc65ef2a3d931d80d6f85a07018672d113",
+        "fonts/NotoSansOgham.woff2": "a71a671e89ece70d1f948b7c9a62ec32bb3a8642",
+        "fonts/NotoSansOldItalic.woff2": "a5afba3b5eb7d93dc8b1f358d91c4f11e34d3d6c",
+        "fonts/NotoSansSymbols.woff2": "df5d938c52185521c86146accfbde75b6088cd6c",
+        "fonts/NotoSansSymbols2.woff2": "79b9a10e66734113c115f6c8800f374f0d8c1602",
+        "fonts/NotoSansThai.woff2": "ab03343192d8b32a8bb47ee35e768b733cc7de2b",
+        "fonts/NotoSansTifinagh.woff2": "bd32a93fbd2c538a4b9f353832961de0c655f1f5",
+        "fonts/OFL-Noto.txt": "c82d72e422e2d08c5ab439b6bac7c2177ea0c565",
+        "fonts/OFL-STIX.txt": "11b7b8e8892a6ec8fbe709cc10fa7a12d53a4501",
+        "fonts/RadicalExtension.woff2": "84866c0bc5dc65c8dcca53c6448a64a3777cc2e7",
+        "fonts/index.json": "e68e649b4bef71423b583cb09c792b4ef95478ed",
+        "game_titles.cjs": "395e106c6140d7d5696391e781a1a90c5da1896e",
+        "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
+        "main.cjs": "8026773f91edb7d0e296cd76e04293f6f8dbecb1",
+        "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
+        "plugin.json": "cb767751a502f6f3ae298cfb11794dbba4e011d2",
+        "poll.cjs": "03fababd08376c0c929e52980aef2d677e583e2a",
+        "presence.cjs": "b9d24d28a6ca3bcc262f5a8aab191e8932df7f68",
+        "render_card.cjs": "22ffe8a229f5565bc970f9aab35b975312994c4b",
+        "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
+        "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
+        "store.cjs": "45194a3a53f08c4c3442ec1b2ce9fe915ffdeffe",
+        "test.cjs": "bb1a930e87458cd31aea9df10d3c29e3732dceae"
+      }
+    },
+    "mcp/browser": {
+      "version": "ba2dd0daa80819d5e5c7d84ffd35ed04f679c5e31af9cc9bc30bd890ce2a2eb3",
+      "dependencies": [
+        "Node.js 24",
+        "patchright-core 1.64.3",
+        "browser artifact",
+        "sandbox proxy",
+        "writable MCP_STATE"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "ab7587690da3693da6e2e4410ac5730b851b8728fcfff7412ca4988dc36bdf6b",
+        "version": "ba2dd0daa80819d5e5c7d84ffd35ed04f679c5e31af9cc9bc30bd890ce2a2eb3"
+      },
+      "files": {
+        "mcp.json": "0b1265c7b0f94d19c2d29efe87d54a8acfdbcde0"
+      }
+    },
+    "plugins/bilibili_card": {
+      "version": "a317eafe6c6b8c57bc750d87982d44b167a43ebc91a5531d63e2d114d361d8a7",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "npm ci in module",
+        "@resvg/resvg-js",
+        "lucide-static",
+        "qrcode (lockfile)",
+        "CJK fonts",
+        "Bilibili API"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "408579d8635f7160a36bd69dd068aec69c0e4f92cfaa184113aa307ad73fab7a",
+        "version": "a317eafe6c6b8c57bc750d87982d44b167a43ebc91a5531d63e2d114d361d8a7",
+        "separate": [
+          "LICENSE.lucide",
+          "test.cjs"
+        ]
+      },
+      "files": {
+        "LICENSE.lucide": "718bb3f0e44153809972abed31839375804bf652",
+        "README.md": "247d3ef79d3c4cbccb7de37f789026928edc9775",
+        "main.cjs": "df663ce0e4be8c8c5f63eea894f1ed1ca9728dae",
+        "package-lock.json": "4f4ce175e40e9caffafb170f79d9f47eb6312322",
+        "package.json": "7f3156afa5418546236caf1877e9cb48d8547955",
+        "plugin.json": "40f39bfb5e166a2edfe9d8294d425167b0564e8f",
+        "render_card.js": "c987b5a4541e83cd2a5035e2236e2593a1ef0cc8",
+        "test.cjs": "ccff025ff59aa0c93a1d285b8b5b2e6da8a6a1fc"
+      }
+    },
+    "plugins/github_card": {
+      "version": "b620abb705cfbcbb11f6af5b6cc959e24f66ad5a569b068207d3e2d78e13c291",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "github_client (optional)",
+        "sharp 0.34.5",
+        "markdown-it 14.1.0",
+        "highlight.js 11.11.1",
+        "patchright-core 1.64.3",
+        "Chromium",
+        "CJK fonts"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "a4fffc25765382b20c5eb6c7e2cb6a9559c37eef90365fc574ff3ff7509a4e33",
+        "version": "b620abb705cfbcbb11f6af5b6cc959e24f66ad5a569b068207d3e2d78e13c291",
+        "separate": [
+          "LICENSE.octicons",
+          "test.cjs"
+        ]
+      },
+      "files": {
+        "LICENSE.octicons": "e34554a0ee1f2632b076aa0c322c6968a891d5c2",
+        "icons.cjs": "1aa65f451024cb0ed5f167756fa4aaeee32799b5",
+        "main.cjs": "edd8211698b7e88eb7798784249581d066d89653",
+        "markdown.cjs": "7cc43da06d2c8a8edefd983ca6490a074d662c21",
+        "plugin.json": "df56ff4d89ef607f34d9a161420b80edf3cb497d",
+        "render_card.js": "c71cf3eb8da293cf8c71cbe933529bdadcb6ef51",
+        "styles.cjs": "c4f51132a0d0272aaf3b96602e5880199681fc30",
+        "test.cjs": "2258c40880bde19b015da6c218465b477b8c8b97"
+      }
+    },
+    "plugins/github_client": {
+      "version": "f9a6da6b82df22a924b6f676ba804a272cb9aa6640bced06f0b2e2d865bf6551",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "GitHub API",
+        "host account adapter for authenticated requests"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "1822602cf1993248f18d1c32de2eab52dee5d8457e88f140bc9899d0502babf7",
+        "version": "f9a6da6b82df22a924b6f676ba804a272cb9aa6640bced06f0b2e2d865bf6551",
+        "separate": [
+          "test.mjs"
+        ]
+      },
+      "files": {
+        "index.mjs": "57d5a69b6c8e5767763ab01e9d7a26e2579aa081",
+        "plugin.json": "f07929967206f59e91eb00b114979bdc2d71b4c7",
+        "test.mjs": "baaa6c0b9d36bfcd0822d8e9526adb224acd7ce2"
+      }
+    },
+    "plugins/steam_client": {
+      "version": "a5dad2891a95d60c3d963a32c91946072aa881da8512fdf4951728316785614a",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "steam-client (private admission)",
+        "owner-image for login"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "3239a0b9deee6e047c27befc7c86c54fdd90d158657f9531d6eba8a9210378f8",
+        "version": "a5dad2891a95d60c3d963a32c91946072aa881da8512fdf4951728316785614a"
+      },
+      "files": {
+        "index.mjs": "1fa730126a76d9a460b105d3cdc4b54374e89ce2",
+        "plugin.json": "05c23a79625e35e14471064fcd857ad89190e123",
+        "test.mjs": "886fad9a5ff187ab79652f93d62d0db8dace28be"
+      }
+    },
+    "plugins/tts": {
+      "version": "9af79eeb5ea2c3e3fb3c81ea6cd3a33d0dd72a55bc4bf272cf8f6ad968a9a7f1",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "fish-tts"
+      ],
+      "release": {
+        "source": "standalone",
+        "revision": "5ac66f85fc9d154efaa7405d0372a24adcc49e3ff6868efd4df56271c55df436",
+        "version": "9af79eeb5ea2c3e3fb3c81ea6cd3a33d0dd72a55bc4bf272cf8f6ad968a9a7f1",
+        "separate": [
+          "main.cjs",
+          "test.cjs"
+        ]
+      },
+      "files": {
+        "main.cjs": "4b34e6bc39795548d36b6077761b83359e0ade43",
+        "plugin.json": "14a0b953803a017f5ae7a35b15d69f95d1a12608",
+        "test.cjs": "3a32432c8a04e83d2749b412640a00f7affc09c2"
+      }
+    },
+    "plugins/twitter_card": {
+      "version": "b43a05c30419dcb0fe9107bc0414234b5d3851135d7d915d4a1e98ea18a12701",
+      "dependencies": [
+        "Node.js 24",
+        "@lxbot/plugin-sdk",
+        "sharp 0.34.5",
+        "@xeet/core 0.1.2",
+        "CJK fonts",
+        "public post and translation APIs"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "b97ed6e5513eb343407b4d6ef3c37456aece9e1d712a5833b9e5127751b0b0e3",
+        "version": "b43a05c30419dcb0fe9107bc0414234b5d3851135d7d915d4a1e98ea18a12701",
+        "separate": [
+          "test.cjs"
+        ]
+      },
+      "files": {
+        "main.cjs": "d9ae6d0d68a24511ac562fa83d1ab645c4e72637",
+        "plugin.json": "471d7f650ac808ca00e913dd1805584dd015e4c4",
+        "render_card.js": "044d066c326e1392034a12c18c70c73aec9b3103",
+        "test.cjs": "03b2de957b3d7afc6ce70582a0013210a299c2d2"
+      }
+    },
+    "sandbox": {
+      "version": "f4502c66e467fcf7a6f47f08363c6fb20a3bde3bcae9def0558668d21ce54c92",
+      "dependencies": [
+        "sandbox package installer",
+        "upstream apt and npm registries",
+        "pinned archive sources in packages.yaml"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "4be98cff4f007bb71f9b2659536c650e0d73d5eb1de492b1201dbf67f2859424",
+        "version": "f4502c66e467fcf7a6f47f08363c6fb20a3bde3bcae9def0558668d21ce54c92"
+      },
+      "files": {
+        "packages.yaml": "6446ac80bcdb2d915803facf621f25318c2bc186"
+      }
+    },
+    "services/credential-store": {
+      "version": "e33daf5f879243569abcafad54c88153010d97a4f5f76e726ff3312433325e10",
+      "dependencies": [
+        "Node.js 24",
+        "flock",
+        "private admission",
+        "protected key provisioning and sealed intake"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "4f48f007a531f1ff9f9f695845025d6b7c13257e4d81b0089aadd2a7fd9f29bb",
+        "version": "e33daf5f879243569abcafad54c88153010d97a4f5f76e726ff3312433325e10",
+        "separate": [
+          "README.md"
+        ]
+      },
+      "files": {
+        "README.md": "0a9c65f81ec5eb41b98965b3ef5b9f3d125651d0",
+        "http.mjs": "92e9c8734237f9b8b30205c1d0eace38013ffd02",
+        "intake.mjs": "7dfa09238c9fad41f7fe6078c4126fbbf2093931",
+        "main.mjs": "15ea1d42c6a42a4e1b58f9b8f655c855577ad8db",
+        "service.json": "28420d4ff1beb2c86b5aca0ad428d8b9f9d8d861",
+        "store.mjs": "7d63c295c750f55dc1eb46f02a77d758c08d8baa",
+        "store.test.mjs": "f7e6572ffc20f45a76f9b0e18affd790bcd40a8b"
+      }
+    },
+    "services/firecrawl": {
+      "version": "3c178fcd63256afb8b51541b749bf2cc2cdf4983a46705b2a41196addfc78d86",
+      "dependencies": [
+        "Node.js 24",
+        "firecrawl grant"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "060c797da2ab534906c1cd667bda2856811769c35b69b4f9738fac4a0b227624",
+        "version": "3c178fcd63256afb8b51541b749bf2cc2cdf4983a46705b2a41196addfc78d86"
+      },
+      "files": {
+        "lib.cjs": "bc0e13d6078dc67736bacdc54c85fa81243ea7fa",
+        "server.cjs": "fb975c7e8f95e59a93af122958c6ff8c80664019",
+        "service.json": "02d6c4e7366d3d2b15397c5dd5cb1b36c3f60907",
+        "test.cjs": "a6884700204a6c32c0f7eda0fa4fe681ae37bde6",
+        "verify.cjs": "5e07bc6208298a68939f913ddf49d4bbe2ff91a1"
+      }
+    },
+    "services/fish-tts": {
+      "version": "1f15b5259f9c13f34e6e8467957f3ffd3745243997af61eff8238b65749d4d53",
+      "dependencies": [
+        "Node.js 24",
+        "fish-audio grant"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "bb55476b58b16064ce4772f97c746752fd819a9e91eb2458dd793f9a250c7e89",
+        "version": "1f15b5259f9c13f34e6e8467957f3ffd3745243997af61eff8238b65749d4d53",
+        "separate": [
+          "lib.cjs",
+          "test.cjs",
+          "verify.cjs"
+        ]
+      },
+      "files": {
+        "lib.cjs": "b741e079d05969275ebc45215d26e08957b59403",
+        "server.cjs": "ffeb53dca24d7e5f1a67a42754642c2ce3675da8",
+        "service.json": "c7bba5c67a4a6a87cc137264f2923bff5d56537b",
+        "test.cjs": "884e8de1e2880bc8281d7fe8441d6f408d4312ae",
+        "verify.cjs": "1db11aec536f1023188632c1f1bfad8c7f2b0185"
+      }
+    },
+    "services/steam-client": {
+      "version": "39b05287ae7a5c946b38b0464302467fcd7a8b7e663452957679a51ccf6a6b18",
+      "dependencies": [
+        "Node.js 24",
+        "bash",
+        ".NET 10",
+        "Roslyn",
+        "SteamKit2",
+        "protobuf-net and core",
+        "ZstdSharp.Port",
+        "System.IO.Hashing",
+        "npm qrcode-terminal",
+        "sharp 0.34.5",
+        "private admission",
+        "credential-store"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "751949a2a8c5b254631dd44753a53763306c97964e8e5038e398e5e993344574",
+        "version": "39b05287ae7a5c946b38b0464302467fcd7a8b7e663452957679a51ccf6a6b18"
+      },
+      "files": {
+        "Client.runtimeconfig.json": "f74ef4b645b81889b98f3b8117e1b270f5c0eaf6",
+        "Connection.cs": "1c3b7d423a61d259e980312e5733157a74f40e7d",
+        "Friends.cs": "4242999e5100b67925de0d058ce4a1e8e91f8ffc",
+        "PrivateState.cs": "04fe7296f62836683980618cf25cd40a7f006d5c",
+        "Program.cs": "7ae7cf3fdd5f4ccf9f3dbedb4b9595d9896f0eed",
+        "StateTests.cs": "eb5aa0eb432fb2bc7ea00940236268a978bec7c8",
+        "qr.cjs": "93db630aa0b002d883479a9f0270d0a97e463e37",
+        "service.json": "cbfc3997e581a0b16a2a218c71362efef06ed6b9",
+        "start.sh": "e57c636dcb4c7de41e30bce9d293196bf6875f17",
+        "test.mjs": "10db04b0c8595c0b8598a16e86cfca47a45c78a5"
+      }
+    },
+    "skills/browser": {
+      "version": "4e1978e1c8d9a86f8aeff01a3ab2367546e7a3dc193bbd3680a66f8ea3bf8a7a",
+      "dependencies": [
+        "Node.js 24",
+        "browser MCP",
+        "patchright-core 1.64.3",
+        "Chrome for Testing 156.0.8078.4"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "5c7cde5d3e3a169b393828d052aa9ef1d01df06975bcfdc7a2045b13589363cd",
+        "version": "4e1978e1c8d9a86f8aeff01a3ab2367546e7a3dc193bbd3680a66f8ea3bf8a7a"
+      },
+      "files": {
+        "SKILL.md": "fbfa5c68740f3a5a90297f1aafe09e66c3f0a922",
+        "verify.cjs": "88555be54a0d2cd30a31dbc707307a44b615c702"
+      }
+    },
+    "skills/firecrawl": {
+      "version": "df2e40bd764258d106c1c7f7e465296ae8ff2bf6c4531fed8a9fbe5ae2a7d466",
+      "dependencies": [
+        "Node.js 24",
+        "host Firecrawl API"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "fad770826fc7b637142cce148274a9b7df8ff3b680c55aa697c86271b567167d",
+        "version": "df2e40bd764258d106c1c7f7e465296ae8ff2bf6c4531fed8a9fbe5ae2a7d466"
+      },
+      "files": {
+        "SKILL.md": "832a782f54a7fb725af3f6ba42d78ab29eb819ff",
+        "verify.cjs": "51e85e6713e25240a0a0468d245fdd8edc1a19f4"
+      }
+    },
+    "skills/github": {
+      "version": "73418f620034418656cd8958c149d48a2d7648a294c9781549ccc313620f9fb7",
+      "dependencies": [
+        "Node.js 24",
+        "plugins/github_client"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "bc3536ebec16dc54b0df67e9956c3cc1174f0ac3a615ae39db84736fc0b678c1",
+        "version": "73418f620034418656cd8958c149d48a2d7648a294c9781549ccc313620f9fb7"
+      },
+      "files": {
+        "SKILL.md": "61fc4d91464e36ef5b73ffbba721fa35c08c6e08"
+      }
+    },
+    "skills/minimax-video": {
+      "version": "b732f7c504d6502e0cb013a88783d73ea435e3fcefb2b04a3c35d6ee09962568",
+      "dependencies": [
+        "Node.js 24",
+        "minimax grant"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "94f32651a39359a4ed4332c94a52455f3311e57a0313eff51f1dcd9cb6886bdf",
+        "version": "b732f7c504d6502e0cb013a88783d73ea435e3fcefb2b04a3c35d6ee09962568",
+        "separate": [
+          "SKILL.md",
+          "verify.cjs"
+        ]
+      },
+      "files": {
+        "SKILL.md": "25a5c376252fff45e99401495ad5d8f73c7cb0ce",
+        "scripts/minimax_video.cjs": "04af36311d56ce5a58533e5a7522501cbc811b68",
+        "verify.cjs": "b070f5f9b2f8622a6efa04365de5fe055d69f20c"
+      }
+    },
+    "skills/module-manager": {
+      "version": "b9147cf1e20a7eca696d65da079f14b129485c68439fa224144035282583637f",
+      "dependencies": [
+        "Node.js 24",
+        "plugins/github_client",
+        "configured repository identity"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "c8516a7cb5b579c3a9a4c36ef731bac47f2682f53f11053e7587d06feadea718",
+        "version": "b9147cf1e20a7eca696d65da079f14b129485c68439fa224144035282583637f"
+      },
+      "files": {
+        "SKILL.md": "625e078136a826e16df12556a5dd3191ed5ebbba",
+        "cli.mjs": "0b86796a8cbb79f33f6e3b73b96d9acbdd423f04",
+        "inventory.mjs": "c06fbbcdce48e864616777e2674e33ac87527663",
+        "test.mjs": "436f6d14cf2ce7aecafe3de25749ba186d9e0a64"
+      }
+    },
+    "skills/steam-webapi": {
+      "version": "cead938e7f4c69c592fc482f6cef53dfe0b75cc10f8dffb09d4ae011fec5bcdb",
+      "dependencies": [
+        "Node.js 24",
+        "steam-webapi grant",
+        "steam-client status for account lookups"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "01771c4a463d485fb5bb407b81e8442ba8378c12b9f5b67dfc3262aa3bb037a1",
+        "version": "cead938e7f4c69c592fc482f6cef53dfe0b75cc10f8dffb09d4ae011fec5bcdb",
+        "separate": [
+          "SKILL.md"
+        ]
+      },
+      "files": {
+        "SKILL.md": "37b88c101c390dad45d80221c97d9103fb41aa64",
+        "steam.mjs": "fd9252ff9310b0a218331d50518a8e4bfb41e272"
+      }
+    },
+    "skills/stickers": {
+      "version": "d0007ec6a41f5eb3a5acf50fe46f1ac9905c320b1470a3627a5ea061ba60fd92",
+      "dependencies": [
+        "Node.js 24",
+        "catalog.json",
+        "local GIF resources",
+        "host media sender"
+      ],
+      "release": {
+        "source": "home",
+        "revision": "0dcedaa268c45c9e9f30329597bf3e763242def365b051794d1cb6258c291f33",
+        "version": "d0007ec6a41f5eb3a5acf50fe46f1ac9905c320b1470a3627a5ea061ba60fd92"
+      },
+      "files": {
+        "SKILL.md": "52de158c1b1c0be4fab47de3e0c0ab4e58b70323"
+      }
+    }
+  }
+}

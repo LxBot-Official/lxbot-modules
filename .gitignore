@@ -1,0 +1,17 @@
+node_modules/
+.env*
+*.key
+*.pem
+*.log
+*.sqlite*
+*.db
+__pycache__/
+.venv/
+.cache/
+workspace/
+state/
+memory/
+records.json
+state.json
+*.har
+*.cookie*

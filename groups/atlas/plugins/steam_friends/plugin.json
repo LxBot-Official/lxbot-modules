@@ -1,0 +1,6 @@
+{
+  "name": "steam_friends",
+  "description": "Steam 好友码、游戏状态和播报。群内绑定的好友状态优先使用 SteamKit2，缺失时回退 Web API。独立的 steam-invitations 定时任务通过 ctx.steam 自动接受收到的好友申请，不在群里发通知。",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

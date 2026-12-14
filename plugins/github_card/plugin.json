@@ -1,0 +1,6 @@
+{
+  "name": "github_card",
+  "description": "GitHub 链接解析卡片",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

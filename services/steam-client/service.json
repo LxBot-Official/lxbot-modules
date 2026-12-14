@@ -1,0 +1,25 @@
+{
+  "description": "SteamKit2 常驻连接。GET /status 查询账号，GET /friends 返回好友资料及可见的在线和游戏状态，POST /player {steamId} 查询玩家。SteamID64 用十进制字符串。授权的状态插件所在会话可 POST /friend-requests/accept-next {} 接受下一条入站申请，只返回 {accepted}。Owner 私聊可 GET /friend-requests 列出收到的申请，POST /friend-requests/accept 或 /friend-requests/decline {steamId} 处理一条待处理申请，POST /login 通过 owner-image 授权，POST /logout 退出。",
+  "state": "private",
+  "lifetime": "admission",
+  "command": ["bash", "start.sh"],
+  "port": 8873,
+  "healthPath": "/health",
+  "operations": [
+    {"method":"GET","path":"/status"},
+    {"method":"POST","path":"/login"},
+    {"method":"POST","path":"/logout"},
+    {"method":"GET","path":"/friends"},
+    {"method":"POST","path":"/player"},
+    {"method":"GET","path":"/friend-requests"},
+    {"method":"POST","path":"/friend-requests/accept-next"},
+    {"method":"POST","path":"/friend-requests/accept"},
+    {"method":"POST","path":"/friend-requests/decline"}
+  ],
+  "test": ["node", "--test", "test.mjs"],
+  "egress": [
+    {"host":"cmp2-hkg1.steamserver.net","port":443},
+    {"host":"cmp2-tyo3.steamserver.net","port":443},
+    {"host":"cmp1-sea1.steamserver.net","port":443}
+  ]
+}

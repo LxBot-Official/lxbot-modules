@@ -1,0 +1,8 @@
+{
+  "description": "Encrypted private credential storage; metadata and revocation only. Secure intake and approved consumers are required before real use.",
+  "command": ["flock", "--nonblock", "/state/writer.lock", "node", "main.mjs"],
+  "port": 8080,
+  "healthPath": "/health",
+  "test": ["node", "--test", "store.test.mjs"],
+  "state": "private"
+}

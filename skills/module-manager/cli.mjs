@@ -1,0 +1,426 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+import { createClient } from '../../plugins/github_client/index.mjs';
+import {
+  checkPublicFile,
+  hash,
+  inventory,
+  markers,
+  moduleOf,
+  repository,
+  serialize,
+  validGroup,
+} from './inventory.mjs';
+
+const isCommit = (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+const revisionPattern = /^[0-9a-f]{64}$/;
+
+async function discover(root, prefix = '') {
+  const names = [];
+  for (const [kind, marker] of Object.entries(markers)) {
+    const dirs = await readdir(join(root, kind), { withFileTypes: true }).catch((error) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    for (const dir of dirs) {
+      const path = `${kind}/${dir.name}/${marker}`;
+      const name = moduleOf(prefix + path);
+      if (dir.isDirectory() && name && (await localFile(root, path))) names.push(name);
+    }
+  }
+  if (!prefix && (await localFile(root, 'sandbox/packages.yaml'))) names.push('sandbox');
+  return names.sort();
+}
+
+function branchName(value) {
+  if (
+    typeof value !== 'string' ||
+    value
+      .split('/')
+      .some(
+        (part) =>
+          !/^[\w-][\w.-]*$/.test(part) ||
+          part.includes('..') ||
+          part.endsWith('.') ||
+          part.endsWith('.lock'),
+      )
+  )
+    throw Error('Expected a branch name');
+  return value;
+}
+
+async function localFile(root, path) {
+  let current = root;
+  try {
+    for (const part of path.split('/')) {
+      current = join(current, part);
+      const info = await lstat(current);
+      if (info.isSymbolicLink()) throw Error(`Refusing symlink: ${path}`);
+      if (current === join(root, path) && (!info.isFile() || info.size > 1024 * 1024)) {
+        throw Error(`Expected a regular Home file up to 1 MiB: ${path}`);
+      }
+    }
+    return await readFile(current);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function selected(paths) {
+  if (
+    !paths.length ||
+    new Set(paths).size !== paths.length ||
+    paths.some((path) => !moduleOf(path))
+  ) {
+    throw Error('Specify unique files inside module directories');
+  }
+  return paths;
+}
+
+async function readGithub(request) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request();
+    } catch (error) {
+      const transient = [502, 503, 504].includes(error.statusCode) || error.name === 'TimeoutError';
+      if (!transient || attempt >= 2) throw error;
+      await delay(500 * 2 ** attempt);
+    }
+  }
+}
+
+export async function run(
+  github,
+  args,
+  roots = {
+    live: '/agent/current/global',
+    draft: '/agent/staging/global',
+    workspace: '/workspace',
+  },
+) {
+  const [command, ...params] = args;
+  const [first, second, third, fourth] = params;
+  const alias = (await localFile(roots.workspace, '.lxbot-module-group'))?.toString().trim();
+  if (alias && !validGroup(alias)) throw Error('Invalid group alias');
+  const prefix = alias ? `groups/${alias}/` : null;
+  const conversation = (root) => join(dirname(root), 'conversation');
+  function location(root, path) {
+    if (path.startsWith('packages/')) throw Error('Use checkout for repository packages');
+    if (!path.startsWith('groups/')) return { root, relative: path, scope: 'global' };
+    if (!prefix || !path.startsWith(prefix))
+      throw Error('This group is not bound to the current workspace');
+    return { root: conversation(root), relative: path.slice(prefix.length), scope: 'conversation' };
+  }
+  if (command === 'discover' && !params.length) {
+    const scan = async (root) => [
+      ...(await discover(root)),
+      ...(prefix ? await discover(conversation(root), prefix) : []),
+    ];
+    return { group: alias ?? null, live: await scan(roots.live), draft: await scan(roots.draft) };
+  }
+  const account = await readGithub(() => github.status());
+  if (!account.authenticated) throw Error('GitHub account is not connected');
+  const fullName = `${account.login}/${repository.name}`;
+  const base = `/repos/${fullName}`;
+  const repo = await readGithub(() => github.api(base));
+  if (repo.id !== repository.id || repo.owner.id !== account.id || repo.full_name !== fullName) {
+    throw Error('Unexpected repository or owner');
+  }
+  const api = (path, body) =>
+    body === undefined
+      ? readGithub(() => github.api(base + path))
+      : github.api(base + path, { method: 'POST', body });
+  const main = repo.default_branch;
+  async function snapshot(ref) {
+    const sha = isCommit(ref) ? ref : (await api(`/git/ref/heads/${branchName(ref)}`)).object.sha;
+    if (!isCommit(sha)) throw Error('Invalid ref response');
+    const tree = await api(`/git/trees/${sha}?recursive=1`);
+    if (tree.truncated) throw Error('Incomplete repository tree');
+    const entries = new Map();
+    for (const file of tree.tree) {
+      if (file.type === 'tree' || (file.path !== 'manifest.json' && !moduleOf(file.path))) continue;
+      if (
+        file.type !== 'blob' ||
+        !['100644', '100755'].includes(file.mode) ||
+        !isCommit(file.sha) ||
+        file.size > 1024 * 1024
+      )
+        throw Error(`Invalid file: ${file.path}`);
+      if (entries.has(file.path)) throw Error(`Duplicate path: ${file.path}`);
+      entries.set(file.path, file.sha);
+    }
+    const meta = entries.has('manifest.json')
+      ? JSON.parse(await download(entries, 'manifest.json'))
+      : {};
+    if (meta.schema !== 2 && !['status', 'checkout'].includes(command))
+      throw Error('Use checkout to review a historical manifest before applying changes');
+    return { sha, entries, index: inventory(entries, meta.schema === 2 ? meta : {}) };
+  }
+  async function download(entries, path) {
+    const oid = entries.get(path);
+    if (!oid) throw Error(`Missing at this revision: ${path}`);
+    const blob = await api(`/git/blobs/${oid}`);
+    if (blob.encoding !== 'base64') throw Error(`Invalid encoding: ${path}`);
+    const bytes = Buffer.from(blob.content, 'base64');
+    if (hash(bytes) !== oid) throw Error(`Invalid blob: ${path}`);
+    return bytes;
+  }
+  if (command === 'status' && params.length <= 1) {
+    const { sha, index } = await snapshot(first ?? main);
+    const modules = {};
+    for (const [name, item] of Object.entries(index.modules)) {
+      const { release, version } = item;
+      const recorded = release?.source === 'standalone';
+      const summary = {
+        version,
+        revision: release?.revision,
+        changedSinceRelease: release ? version !== release.version : null,
+      };
+      if (
+        (name.startsWith('groups/') && (!prefix || !name.startsWith(prefix))) ||
+        name.startsWith('packages/')
+      ) {
+        modules[name] = { ...summary, comparison: 'repository-only' };
+        continue;
+      }
+      const differences = [];
+      const separate = [];
+      let matched = 0;
+      if (recorded && !revisionPattern.test(release.revision))
+        throw Error('Invalid release revision');
+      for (const [file, remote] of Object.entries(item.files)) {
+        const path = `${name}/${file}`;
+        if (release?.separate?.includes(file)) {
+          separate.push(path);
+          continue;
+        }
+        const { root, relative } = location(roots.live, path);
+        const bytes = recorded
+          ? await localFile(
+              conversation(roots.live),
+              `.plugin-releases/${release.revision}/${file}`,
+            )
+          : await localFile(root, relative);
+        const live = bytes && hash(bytes);
+        if (live && live === remote) matched++;
+        else differences.push({ path, live, remote });
+      }
+      modules[name] = {
+        ...summary,
+        comparison: recorded ? 'recorded-bundle' : 'live',
+        matched,
+        separate,
+        differences,
+      };
+    }
+    return { repository: fullName, sha, group: alias ?? null, modules };
+  }
+  if (
+    command === 'history' &&
+    params.length === 1 &&
+    moduleOf(`${first}/packages.yaml`) === first
+  ) {
+    const commits = await api(`/commits?path=${encodeURIComponent(first)}&per_page=20`);
+    return commits.map(({ sha, commit }) => ({ sha, subject: commit.message.split('\n')[0] }));
+  }
+  if (
+    command === 'checkout' &&
+    params.length === 2 &&
+    moduleOf(`${first}/packages.yaml`) === first &&
+    isCommit(second)
+  ) {
+    const { entries } = await snapshot(second);
+    const paths = [...entries.keys()].filter((path) => path.startsWith(first + '/'));
+    if (!paths.length) throw Error('No registered files at this revision');
+    const contents = [];
+    for (let start = 0; start < paths.length; start += 4)
+      contents.push(
+        ...(await Promise.all(
+          paths.slice(start, start + 4).map((path) => download(entries, path)),
+        )),
+      );
+    const directory = await mkdtemp(join(roots.workspace, 'lxbot-modules-'));
+    for (const [index, path] of paths.entries()) {
+      const file = join(directory, path);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, contents[index], { flag: 'wx' });
+    }
+    return { directory, sha: second, paths };
+  }
+  if (command === 'stage' && isCommit(first)) {
+    const paths = selected(params.slice(1));
+    const { entries, index } = await snapshot(first);
+    const changes = [];
+    for (const path of paths) {
+      const name = moduleOf(path);
+      const dest = location(roots.draft, path);
+      const current = location(roots.live, path);
+      const file = path.slice(name.length + 1);
+      const release = index.modules[name]?.release;
+      const standalone = release?.source === 'standalone';
+      if (standalone && !revisionPattern.test(release.revision))
+        throw Error('Invalid bundle revision');
+      if (release?.separate?.includes(file))
+        throw Error(`Review separate deployment file in checkout: ${path}`);
+      const bytes = await download(entries, path);
+      const draft = await localFile(dest.root, dest.relative);
+      const live = standalone
+        ? await localFile(conversation(roots.live), `.plugin-releases/${release.revision}/${file}`)
+        : await localFile(current.root, current.relative);
+      const publishedPath = `${dest.scope}/${dest.relative}`;
+      if (draft?.equals(bytes)) {
+        if (!live?.equals(bytes)) changes.push({ publishedPath, alreadyStaged: true });
+        continue;
+      }
+      if (draft ? !live?.equals(draft) : live && !standalone)
+        throw Error(`Unpublished draft: ${path}`);
+      if (!live?.equals(bytes) || !draft) changes.push({ publishedPath, dest, bytes, draft });
+    }
+    for (const { dest, bytes, draft, alreadyStaged } of changes) {
+      if (alreadyStaged) continue;
+      const { root, relative: path } = dest;
+      const target = join(root, path);
+      await mkdir(dirname(target), { recursive: true });
+      if (!draft) {
+        await writeFile(target, bytes, { flag: 'wx' });
+        continue;
+      }
+      const temp = `${target}.${randomUUID()}`;
+      await writeFile(temp, bytes, { flag: 'wx' });
+      try {
+        if (!(await localFile(root, path))?.equals(draft)) throw Error(`Draft changed: ${path}`);
+        await rename(temp, target);
+      } finally {
+        await rm(temp, { force: true });
+      }
+    }
+    return {
+      sha: first,
+      paths: changes.map(({ publishedPath }) => publishedPath),
+      published: false,
+    };
+  }
+  if (command === 'branch' && params.length === 2 && isCommit(second)) {
+    const ref = `refs/heads/${branchName(first)}`;
+    const result = await api('/git/refs', { ref, sha: second });
+    return { ref: result.ref, sha: result.object.sha };
+  }
+  if (command === 'pr' && params.length === 2 && second.trim()) {
+    const result = await api('/pulls', {
+      head: branchName(first),
+      base: main,
+      title: second,
+      draft: true,
+    });
+    return { number: result.number, url: result.html_url };
+  }
+  if (command !== 'plan' && command !== 'push')
+    throw Error('Invalid command or arguments. See SKILL.md');
+  const branch = branchName(first);
+  if (branch === main || isCommit(branch)) throw Error('Use a feature branch for changes');
+  const checkout =
+    typeof second === 'string' &&
+    dirname(second) === roots.workspace &&
+    /^lxbot-modules-[A-Za-z0-9]{6}$/.test(second.slice(roots.workspace.length + 1));
+  if (!checkout && !['live', 'draft', 'record', 'remove'].includes(second))
+    throw Error('Expected live, draft, checkout directory, record or remove');
+  const source = checkout ? second : (roots[second] ?? second);
+  const selection = params.slice(command === 'plan' ? 2 : 4);
+  const { sha, entries, index } = await snapshot(branch);
+  const changes = [],
+    additions = [],
+    deletions = [];
+  if (second === 'record') {
+    const [name, kind, revision, version, ...separate] = selection;
+    const item = index.modules[name];
+    if (
+      !item ||
+      !['home', 'standalone'].includes(kind) ||
+      !revisionPattern.test(revision) ||
+      version !== item.version ||
+      separate.some((file) => !Object.hasOwn(item.files, file))
+    )
+      throw Error('Expected module, source, registry revision and exact source version');
+    if (name.startsWith('groups/')) location(roots.live, `${name}/plugin.json`);
+    item.release = { source: kind, revision, version, ...(separate.length ? { separate } : {}) };
+  } else {
+    const paths = selected(selection);
+    if (second !== 'remove' && !(await lstat(source)).isDirectory())
+      throw Error('Invalid source directory');
+    for (const path of paths) {
+      const before = entries.get(path) ?? null;
+      if (path.startsWith('groups/')) location(roots.live, path);
+      if (second === 'remove') {
+        if (!before) throw Error(`Missing file: ${path}`);
+        entries.delete(path);
+        changes.push({ path, before, after: null });
+        deletions.push({ path });
+        continue;
+      }
+      const name = moduleOf(path);
+      const release = index.modules[name]?.release;
+      if (
+        !checkout &&
+        (release?.separate?.includes(path.slice(name.length + 1)) ||
+          (second === 'live' && release?.source === 'standalone'))
+      )
+        throw Error(`Use a reviewed checkout for ${path}`);
+      const { root, relative } = checkout
+        ? { root: source, relative: path }
+        : location(source, path);
+      const bytes = await localFile(root, relative);
+      if (!bytes) throw Error(`Missing source: ${path}`);
+      checkPublicFile(path, bytes);
+      const after = hash(bytes);
+      if (before === after) continue;
+      entries.set(path, after);
+      changes.push({ path, before, after });
+      additions.push({ path, contents: bytes.toString('base64') });
+    }
+  }
+  if (changes.length || second === 'record') {
+    const bytes = serialize(inventory(entries, index));
+    const before = entries.get('manifest.json') ?? null;
+    if (before !== hash(bytes)) {
+      changes.push({ path: 'manifest.json', before, after: hash(bytes) });
+      additions.push({ path: 'manifest.json', contents: bytes.toString('base64') });
+    }
+  }
+  const plan = { repository: fullName, branch, sha, source, changes };
+  const digest = createHash('sha256').update(JSON.stringify(plan)).digest('hex');
+  if (command === 'plan') return { ...plan, digest };
+  if (digest !== third) throw Error('Branch or files changed. Review a new plan');
+  if (!changes.length || !fourth?.trim() || /[\r\n]/.test(fourth))
+    throw Error('Expected changes and a commit subject');
+  const result = await github.api('/graphql', {
+    method: 'POST',
+    body: {
+      query: `mutation($input:CreateCommitOnBranchInput!){
+        createCommitOnBranch(input:$input){commit{oid url}}
+      }`,
+      variables: {
+        input: {
+          branch: { repositoryNameWithOwner: fullName, branchName: branch },
+          expectedHeadOid: sha,
+          message: { headline: fourth },
+          fileChanges: { additions, deletions },
+        },
+      },
+    },
+  });
+  const commit = result.data?.createCommitOnBranch?.commit;
+  if (result.errors?.length || !isCommit(commit?.oid)) {
+    throw Error(
+      `Commit unconfirmed: ${result.errors?.[0]?.type ?? 'unknown'}. Check branch before retrying`,
+    );
+  }
+  return { branch, sha: commit.oid, url: commit.url };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  console.log(JSON.stringify(await run(createClient(), process.argv.slice(2)), null, 2));
+}

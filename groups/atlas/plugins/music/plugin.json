@@ -1,0 +1,6 @@
+{
+  "name": "music",
+  "description": "点歌并发送语音气泡",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

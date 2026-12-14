@@ -1,0 +1,31 @@
+{
+  "description": "Browser automation with Patchright: inspect pages, interact, take screenshots and download files. Public browsing only; no protected credentials.",
+  "command": "patchright-core",
+  "args": [
+    "mcp",
+    "--headless",
+    "--isolated",
+    "--no-sandbox",
+    "--no-webmcp",
+    "--executable-path",
+    "/opt/lxbot/artifacts/browser/chrome-linux64/chrome",
+    "--proxy-server",
+    "http://egress:1080",
+    "--proxy-bypass",
+    "<-loopback>",
+    "--output-dir",
+    "/workspace/out/browser",
+    "--file-paths",
+    "absolute",
+    "--viewport-size",
+    "1280x720",
+    "--timeout-navigation",
+    "30000",
+    "--idle-timeout",
+    "300000"
+  ],
+  "env": {
+    "HOME": "${MCP_STATE}",
+    "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"
+  }
+}

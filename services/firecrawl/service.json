@@ -1,0 +1,8 @@
+{
+  "description": "Firecrawl web search and markdown scrape service",
+  "command": ["node", "/service/server.cjs"],
+  "port": 3220,
+  "healthPath": "/health",
+  "test": ["node", "/service/test.cjs"],
+  "credentials": ["firecrawl"]
+}

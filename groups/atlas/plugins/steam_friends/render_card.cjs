@@ -1,0 +1,527 @@
+"use strict";
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const { fontCss } = require("./card_fonts.cjs");
+
+const {
+  DEFAULT_AVATAR_DATA_URI,
+  DEFAULT_GAME_CAPSULE_DATA_URI,
+  NON_STEAM_CAPSULE_DATA_URI,
+} = require("./image_cache.cjs");
+
+const MAX_RENDER_FILES = 20;
+const STATUS_CARD_WIDTH = 504;
+const TOAST_WIDTH = 283;
+const NOTIFY_CARD_WIDTH = TOAST_WIDTH * 2;
+
+const CHROME_CANDIDATES = [
+  process.env.CHROME_PATH,
+  process.env.PUPPETEER_EXECUTABLE_PATH,
+  "/opt/lxbot/artifacts/browser/chrome-linux64/chrome",
+  "/usr/lib/chromium/chromium",
+  "/usr/bin/chromium",
+  "/usr/bin/chromium-browser",
+].filter(Boolean);
+
+let renderQueueTail = Promise.resolve();
+
+function enqueueRender(task) {
+  const next = renderQueueTail.then(task, task);
+  renderQueueTail = next.catch(() => {});
+  return next;
+}
+
+function resolveChromeExecutable() {
+  for (const candidate of CHROME_CANDIDATES) {
+    try {
+      if (fs.existsSync(candidate)) return candidate;
+    } catch {
+      // ignore
+    }
+  }
+  throw new Error("No Chromium executable found for steam_friends card rendering");
+}
+
+function escapeHtml(raw) {
+  return String(raw ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatBeijingTime(timestampMs, { includeDate = true } = {}) {
+  const date = new Date(Number.isFinite(timestampMs) ? timestampMs : Date.now());
+  try {
+    const parts = new Intl.DateTimeFormat("zh-CN", {
+      timeZone: "Asia/Shanghai",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(date);
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const hm = `${map.hour || "00"}:${map.minute || "00"}`;
+    if (!includeDate) return hm;
+    return `${map.month || "01"}/${map.day || "01"} ${hm}`;
+  } catch {
+    const iso = date.toISOString();
+    return includeDate ? `${iso.slice(5, 7)}/${iso.slice(8, 10)} ${iso.slice(11, 16)}` : iso.slice(11, 16);
+  }
+}
+
+function splitNameParts(groupName, steamName) {
+  const primary = String(groupName || "群友").trim() || "群友";
+  const secondary = String(steamName || "").trim();
+  if (!secondary || secondary.toLowerCase() === primary.toLowerCase()) {
+    return { primary, secondary: "" };
+  }
+  return { primary, secondary };
+}
+
+// Shared by the list and activity views. All vector shapes are local and static.
+const LOGO = `<svg class="logo" viewBox="0 0 48 48" aria-hidden="true">
+  <circle cx="24" cy="24" r="23" fill="currentColor"/>
+  <g fill="#163755">
+    <path d="M0 21l13 5a6 6 0 0 1 4-1l5-7a9 9 0 1 1 9 9l-8 5a6.2 6.2 0 0 1-12 1L1 29z"/>
+    <circle cx="31" cy="18" r="6.8" fill="currentColor"/><circle cx="31" cy="18" r="5.4"/>
+    <path d="M14 27a4.6 4.6 0 1 1-1.7 6.4l3.1 1.3a3.45 3.45 0 0 0 2.7-6.35z" fill="currentColor"/>
+  </g></svg>`;
+const GLYPHS = {
+  'in-game': '<path d="M7 5h10c3 0 4 4 5 11 .4 3-2 4-4 2l-3-3H9l-3 3c-2 2-4.4 1-4-2C3 9 4 5 7 5Z"/><path d="M6 10h4m-2-2v4m7-1h.1M18 9h.1"/>',
+  online: '<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>',
+  offline: '<circle cx="12" cy="12" r="5.5"/>',
+  private: '<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v1"/>',
+  error: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3.5v.1"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+};
+function icon(name) {
+  return `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${GLYPHS[name]}</svg>`;
+}
+
+// Keep long lists in a single message. Tighten spacing before reducing text sizes.
+const COMPACT_AFTER = 14;
+const STATES = new Map([
+  ['in-game', '游戏中'], ['online', '在线'], ['offline', '离线'],
+  ['private', '资料未公开'], ['error', '查询失败'],
+]);
+
+function names(item) {
+  const { primary, secondary } = splitNameParts(item.groupName, item.steamName);
+  const alias = secondary ? `<bdi class="secondary clip">${escapeHtml(secondary)}</bdi>` : "";
+  return `<div class="names"><bdi class="primary clip">${escapeHtml(primary)}</bdi>${alias}</div>`;
+}
+
+// Only the existing cache can supply images. Never look up a player or app in the browser.
+function image(src) {
+  return typeof src === 'string' && /^data:image\/(?:jpeg|png|gif|webp|svg\+xml|avif);base64,[a-z0-9+/]+={0,2}$/i.test(src)
+    ? `<img src="${escapeHtml(src)}" alt="">` : '';
+}
+function avatar(item) {
+  const photo = item.avatarDataUri === DEFAULT_AVATAR_DATA_URI ? '' : image(item.avatarDataUri);
+  return `<div class="avatar">${icon('person')}${photo}</div>`;
+}
+function cover(item) {
+  const src = item.gameImageDataUri;
+  if (!src || src === DEFAULT_GAME_CAPSULE_DATA_URI || src === NON_STEAM_CAPSULE_DATA_URI) return '';
+  const art = image(src);
+  return art ? `<div class="cover">${art}</div>` : '';
+}
+function game(item, stopped = false) {
+  const fallback = item.isNonSteam ? "非 Steam 游戏" : stopped ? "游戏" : "未知游戏";
+  const title = (stopped ? item.prevGame : item.gameName) || fallback;
+  const tag = item.isNonSteam && title !== '非 Steam 游戏' ? '<span class="external">非 Steam</span>' : '';
+  return `<div class="game">${tag}<bdi>${escapeHtml(title)}</bdi></div>`;
+}
+
+const CSS = `
+  * { box-sizing:border-box; margin:0; padding:0 }
+  body {
+    background:#101a27; color:#f0f6fc;
+    font-size:16px; line-height:1.35;
+    -webkit-font-smoothing:antialiased; font-variant-numeric:tabular-nums;
+  }
+  #steam-card {
+    --lime:#b4eb75; --blue:#73ceff; --muted:#adbed1; --accent:var(--muted);
+    --edge:18px; --gap:13px; --avatar-size:59px;
+    background:linear-gradient(140deg,#1a334c,#142538 60%,#101b2a);
+    overflow:hidden;
+  }
+  .in-game { --accent:var(--lime) }
+  .online { --accent:var(--blue) }
+  .private { --accent:#c4c9e1 }
+  .error { --accent:#f5c17d }
+  .icon { width:20px; height:20px; flex:none; display:block }
+  .clip { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0 }
+  header {
+    position:relative; overflow:hidden;
+    background:linear-gradient(115deg,#163755 0%,#1b537d 58%,#11628c 100%);
+    padding:16px 18px; border-bottom:1px solid #7edbff40;
+  }
+  header::before {
+    content:''; position:absolute; inset:0;
+    background:linear-gradient(130deg,transparent 45%,#76d6ff13 45%,transparent 58%,#76d6ff21 58%,transparent 66%,#003a652b 66%,transparent 83%),
+      radial-gradient(ellipse at 85% -60%,#54c6fa99,transparent 58%);
+  }
+  .mast,.brand,.stats,.metric,.row,.state,.empty,.names,footer {display:flex; align-items:center}
+  .mast { position:relative; gap:10px }
+  .logo { width:37px; height:37px; color:#f7fbff; flex:none }
+  .brand { font-size:24.27px; font-weight:700; line-height:1.2; letter-spacing:1.3px; gap:8px }
+  h1 { font-size:21px; line-height:1.1; letter-spacing:1px; padding-left:13px; border-left:1px solid #c5e9ff68; margin-right:auto }
+  time { color:#e0f3ff; font-size:16px; white-space:nowrap; font-weight:500 }
+  .filter { position:relative; margin-top:10px; color:#d6f1ff; font-size:17px }
+  .stats { flex-wrap:wrap; gap:6px; justify-content:space-between; padding:12px 18px; background:#0c1a29a1; border-bottom:1px solid #a4d9ff1a }
+  .metric,.state { gap:4px; color:var(--accent); white-space:nowrap; font-weight:500 }
+  .metric b { font-size:19px; line-height:25px }
+  .metric .icon { width:18px; height:18px }
+  .metric.in-game .icon { width:22px; height:22px }
+  .row { position:relative; min-width:0; gap:var(--gap); padding:11px var(--edge) }
+  .row + .row { border-top:1px solid #97caff21 }
+  .row.in-game { background:linear-gradient(108deg,#33555077,#233f5266 52%,#183149); padding-block:14px }
+  .row.online { background:linear-gradient(100deg,#21466599,#18334c77) }
+  .row > .avatar { width:46px; aspect-ratio:1; flex:none; position:relative; border-radius:4px; color:var(--accent);
+    display:grid; place-items:center; background:linear-gradient(145deg,#38536e,#182d41); box-shadow:0 2px 5px #040e1845 }
+  .row.in-game > .avatar { width:var(--avatar-size) }
+  .avatar .icon { width:60%; height:60%; opacity:.85 }
+  .avatar::after { content:''; position:absolute; inset:0; border-radius:inherit; box-shadow:inset 0 0 0 2px currentColor }
+  .avatar img,.cover img { position:absolute; inset:0; border-radius:inherit; width:100%; height:100%; display:block; object-fit:cover }
+  .avatar:has(img) .icon { display:none }
+  .offline .avatar img { filter:saturate(.6) brightness(.88) }
+  .info { flex:1; min-width:0 }
+  .names { gap:8px; min-width:0; align-items:baseline }
+  .primary { flex:0 0 auto; max-width:100%; font-size:19px; line-height:1.4; font-weight:700 }
+  .secondary { font-size:15px; color:#b0c6db; flex:0 1 auto }
+  .primary:has(+ .secondary) { max-width:68% }
+  .offline .primary,.private .primary,.error .primary { color:#c9d8e8 }
+  .state { flex:none; font-size:17px; gap:6px }
+  .game {
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+    overflow:hidden; overflow-wrap:anywhere; color:var(--lime); margin-top:3px; font-size:20px; line-height:1.32; font-weight:700;
+  }
+  .external { font-size:14px; border:1px solid #a8de7166; color:#cced9f; padding:1px 5px; margin-right:6px; vertical-align:2px; border-radius:3px; white-space:nowrap }
+  .cover { flex:none; width:168px; aspect-ratio:8/3; border-radius:3px; position:relative; background:#132332; box-shadow:0 3px 9px #03091370 }
+  .cover::after { content:''; position:absolute; inset:0; border-radius:inherit; border:1px solid #f4faff24 }
+  footer { justify-content:space-between; font-size:15px; color:#99b6cf; padding:10px 18px; background:#0c1928a8; border-top:1px solid #98cbf02b }
+  .empty { min-height:156px; flex-direction:column; justify-content:center; gap:12px; color:#c6d6e3; font-size:19px }
+  .empty .icon { width:40px; height:40px; color:#77bce6 }
+  .compact .row { padding-block:7px }
+  .friends.compact .row:not(.in-game) > .avatar { width:40px }
+  #steam-card.compact { --avatar-size:50px }
+  .compact .cover { width:144px }
+  .compact .game { font-size:18px; margin-top:1px }
+  .compact .primary { font-size:18px }
+`;
+
+function statusFrame({ count, nowMs, filterLabel, body }) {
+  const time = formatBeijingTime(nowMs);
+  const empty = filterLabel ? '没有匹配的好友' : '暂无好友状态';
+  // Only visible content needs fallbacks. Elide tags (including image data)
+  // before checking the Unicode ranges. Every interpolated field is escaped.
+  const fonts = fontCss((filterLabel || "") + body.replace(/<[^>]*>/g, ""));
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    <style>${CSS}
+${fonts}
+#steam-card { width:${STATUS_CARD_WIDTH}px }</style></head><body>
+    <div id="steam-card" class="friends${count > COMPACT_AFTER ? ' compact' : ''}">
+    <header><div class="mast"><div class="brand">${LOGO}STEAM</div><h1>好友列表</h1>
+      <time class="time">${escapeHtml(time)}</time></div>
+      ${filterLabel ? `<div class="filter clip">筛选 · <bdi>${escapeHtml(filterLabel)}</bdi></div>` : ''}
+    </header>
+    <main>${count ? body : `<div class="empty">${icon('person')}${empty}</div>`}</main>
+    <footer><span>共 ${count} 人</span><span>/steam 帮助</span></footer>
+    </div></body></html>`;
+}
+
+function friend(item, state) {
+  const playing = state === 'in-game';
+  return `<div class="row ${state}">${avatar(item)}
+    <div class="info">${names(item)}${playing ? game(item) : ''}</div>
+    ${playing ? cover(item) : `<div class="state">${icon(state)}${STATES.get(state)}</div>`}</div>`;
+}
+
+function buildStatusCardHtml({ items = [], nowMs = Date.now(), filterLabel = '' } = {}) {
+  const byState = new Map([...STATES.keys()].map(state => [state, []]));
+  for (const item of items) {
+    const group = byState.get(item?.status) || byState.get("error");
+    group.push(item || {});
+  }
+  let stats = '', rows = '';
+  for (const [state, group] of byState) {
+    if (!group.length && (state === 'private' || state === 'error')) continue;
+    const label = state === 'private' ? '未公开' : state === 'error' ? '失败' : STATES.get(state);
+    stats += `<div class="metric ${state}">${icon(state)}${label}<b>${group.length}</b></div>`;
+    rows += group.map(item => friend(item, state)).join('');
+  }
+  return statusFrame({
+    count: items.length, nowMs, filterLabel,
+    body: `<div class="stats">${stats}</div>${rows}`,
+  });
+}
+
+// Steam desktop FriendInGame toast (SteamTracking 3b34c53fe4a9, steamui/ui.js
+// and css/ui.css). Keep the client's proportions, including the 3px status
+// bar. The extra local zoom and the renderer's 2x DPR give QQ a 4x PNG.
+const TOAST_CSS = `
+  * { box-sizing:border-box; margin:0; padding:0 }
+  body { background:#0e141b; color:#969696; font-size:11px; font-weight:400; line-height:15px }
+  #steam-card { width:${TOAST_WIDTH}px; zoom:2 }
+  .event {
+    --bar:#59bf40; --name:#e3ffc2; --title:#91c257;
+    display:flex; align-items:center; min-height:70px; padding:10px;
+    position:relative; overflow:hidden;
+    background:radial-gradient(155.42% 100% at 0 0,#23262e,#0e141b);
+  }
+  .event.online { --bar:#4cb4ff; --name:#6dcff6; --title:#b8bcbf }
+  .event.offline { --bar:#67707b; --name:#b3bac3; --title:#b8bcbf }
+  .logo { width:80%; position:absolute; right:-75px; top:-77px; opacity:.05 }
+  .logo g { fill:#121820 }
+  .event:first-child:not(:only-child) .logo { top:-10px }
+  .event:last-child:nth-child(n+3) .logo { top:-148px }
+  .avatar { width:44px; height:44px; position:relative; flex:none; background:#222 }
+  .avatar img,.avatar svg { position:absolute; inset:0; width:100%; height:100%; object-fit:cover }
+  .avatar:has(img) svg { display:none }
+  .bar { width:3px; height:44px; flex:none; background:var(--bar); box-shadow:-1px 0 1px #000a; position:relative }
+  .info { flex:1; min-width:0; margin-left:12px; position:relative }
+  .clip,.game,.elapsed { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .names { display:flex; align-items:center; font-size:12px; line-height:16px; letter-spacing:.03em; color:var(--name) }
+  .primary { flex:none; max-width:100% }
+  .primary:not(:only-child) { max-width:64% }
+  .alias { display:flex; min-width:0; margin-left:5px; color:#999 }
+  .alias::before { content:'(' }
+  .alias::after { content:')' }
+  .after { color:var(--name); margin-left:4px }
+  .game { color:var(--title) }
+  .external { color:#b8bcbf; margin-right:4px }
+  .meta { display:flex; gap:4px; color:#a4abb4; margin-top:2px }
+  .elapsed { flex:none; max-width:100% }
+  .empty { justify-content:center }
+`;
+
+// Render the desktop question-mark placeholder when the cache misses or an
+// image fails to decode. The same DOM removal path also handles broken covers.
+const AVATAR_PLACEHOLDER = `<svg aria-hidden="true" viewBox="0 0 44 44">
+  <rect x=".15" y=".15" width="43.7" height="43.7" fill="#222" stroke="#444" stroke-width=".3"/>
+  <path fill="#ddd" d="M15.7 17.2c0-4.2 2.6-7.2 6.5-7.2s6.5 2.9 6.5 6.6c0 2.2-1 3.5-2.4 5.3l-2.1 2.8c-.3.4-.4.9-.4 1.4v2.3h-3.4v-2.8c0-1.2.3-2 1.1-3.1l2.5-3.4c.7-.9 1.2-1.6 1.2-2.7 0-1.6-1.3-3-3-3-2.1 0-3.1 1.5-3.1 3.8zM20.4 30.8h3.4v3.4h-3.4z"/>
+</svg>`;
+
+function eventCard(item) {
+  const stopped = item.kind === 'stop';
+  const switched = item.kind === 'switch';
+  const kind = stopped ? 'stop' : switched ? 'switch' : 'start';
+  const label = stopped ? '已退出' : switched ? '切换为' : '正在玩';
+  const presence = stopped ? (item.onlineState === 'online' ? 'online' : 'offline') : 'in-game';
+  const after = stopped && ['online', 'offline'].includes(item.onlineState)
+    ? `<span class="after">· ${STATES.get(presence)}</span>` : '';
+  // Keep duration outside the truncated previous title, including for very long names.
+  const prev = switched && item.prevGame
+    ? `<span class="clip">刚退出 <bdi>${escapeHtml(item.prevGame)}</bdi></span>` : "";
+  const durationLabel = prev ? "· 玩了" : stopped ? "本次游玩" : "上局玩了";
+  const elapsed = item.duration && (stopped || switched)
+    ? `<span class="elapsed">${durationLabel} ${escapeHtml(item.duration)}</span>` : "";
+  const meta = prev || elapsed ? `<div class="meta">${prev}${elapsed}</div>` : '';
+  const { primary, secondary } = splitNameParts(item.groupName, item.steamName);
+  const alias = secondary ? `<span class="alias"><bdi class="clip">${escapeHtml(secondary)}</bdi></span>` : '';
+  const photo = item.avatarDataUri === DEFAULT_AVATAR_DATA_URI ? '' : image(item.avatarDataUri);
+  return `<div class="event ${kind} ${presence}">${LOGO}
+    <div class="avatar">${AVATAR_PLACEHOLDER}${photo}</div><div class="bar"></div>
+    <div class="info">
+      <div class="names"><bdi class="primary clip">${escapeHtml(primary)}</bdi>${alias}</div>
+      <div class="action">${label}${after}</div>${game(item, stopped)}${meta}
+    </div></div>`;
+}
+
+function buildNotifyCardHtml({ events = [] } = {}) {
+  const body = events.length ? events.map(eventCard).join("") : '<div class="event empty">暂无好友动态</div>';
+  const fonts = fontCss(body.replace(/<[^>]*>/g, ""));
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    <style>${TOAST_CSS}\n${fonts}</style></head><body><main id="steam-card">${body}</main></body></html>`;
+}
+
+async function renderHtmlToPng(html, { width = STATUS_CARD_WIDTH, executablePath, signal } = {}) {
+  return enqueueRender(async () => {
+    signal?.throwIfAborted?.();
+    const { chromium } = require("patchright-core");
+    const chromePath = executablePath || resolveChromeExecutable();
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "steam-card-"));
+    let browser = null;
+    const onAbort = () => {
+      if (browser) {
+        browser.close().catch(() => {});
+      }
+    };
+    if (signal) {
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    try {
+      browser = await chromium.launch({
+        executablePath: chromePath,
+        headless: true,
+        env: {
+          ...process.env,
+          HOME: tmpHome,
+          DBUS_SESSION_BUS_ADDRESS: "unix:path=/dev/null",
+        },
+        args: [
+          "--no-sandbox",
+          "--disable-setuid-sandbox",
+          "--disable-dev-shm-usage",
+          "--disable-gpu",
+          "--disable-software-rasterizer",
+          "--disable-extensions",
+          "--disable-component-extensions-with-background-pages",
+          "--disable-background-networking",
+          "--no-first-run",
+          "--no-zygote",
+          "--in-process-gpu",
+          "--renderer-process-limit=1",
+          "--disable-site-isolation-trials",
+          "--num-raster-threads=1",
+          "--enable-features=NetworkServiceInProcess2",
+          "--js-flags=--single-threaded",
+          "--font-render-hinting=none",
+        ],
+      });
+      signal?.throwIfAborted?.();
+
+      const context = await browser.newContext({
+        viewport: { width, height: 600 },
+        deviceScaleFactor: 2,
+      });
+      const page = await context.newPage();
+
+      // Block all external network fetches inside the renderer for speed & offline safety
+      await page.route("**/*", (route) => {
+        const u = route.request().url();
+        if (u.startsWith("about:") || u.startsWith("data:")) {
+          return route.continue();
+        }
+        return route.abort();
+      });
+
+      await page.setContent(html, { waitUntil: "load", timeout: 10_000 });
+      signal?.throwIfAborted?.();
+      // Cached files may pass a signature check but still fail to decode.
+      // Expose the avatar silhouette or reclaim the artwork column for text.
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        for (const img of Array.from(document.images)) {
+          if (!img.naturalWidth) (img.closest(".cover") || img).remove();
+        }
+      });
+      signal?.throwIfAborted?.();
+      const png = await page.locator("#steam-card").screenshot({ type: "png" });
+      const pngWidth = png.readUInt32BE(16);
+      const pngHeight = png.readUInt32BE(20);
+      return { png, width: pngWidth, height: pngHeight };
+    } finally {
+      if (signal) {
+        signal.removeEventListener("abort", onAbort);
+      }
+      if (browser) {
+        try {
+          await browser.close();
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        fs.rmSync(tmpHome, { recursive: true, force: true });
+      } catch {
+        // ignore
+      }
+    }
+  });
+}
+
+function pruneRendersDir(rendersDir, maxFiles = MAX_RENDER_FILES) {
+  try {
+    const names = fs.readdirSync(rendersDir).filter((n) => n.endsWith(".png"));
+    if (names.length <= maxFiles) return;
+    const entries = names
+      .map((name) => {
+        const full = path.join(rendersDir, name);
+        try {
+          const stat = fs.statSync(full);
+          return { full, mtimeMs: stat.mtimeMs };
+        } catch {
+          return null;
+        }
+      })
+      .filter(Boolean)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const old of entries.slice(maxFiles)) {
+      try {
+        fs.rmSync(old.full, { force: true });
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function saveRenderedPng(rendersDir, prefix, pngBuffer, maxFiles = MAX_RENDER_FILES) {
+  fs.mkdirSync(rendersDir, { recursive: true });
+  const rand = crypto.randomBytes(4).toString("hex");
+  const safePrefix = String(prefix || "card").replace(/[^a-z0-9_-]/gi, "");
+  const filePath = path.join(rendersDir, `${safePrefix}-${Date.now()}-${rand}.png`);
+  const tmpPath = path.join(rendersDir, `.${path.basename(filePath)}.${process.pid}.tmp`);
+  try {
+    fs.writeFileSync(tmpPath, pngBuffer, { mode: 0o644 });
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      fs.rmSync(tmpPath, { force: true });
+    } catch {
+      // ignore
+    }
+    throw err;
+  }
+  pruneRendersDir(rendersDir, maxFiles);
+  return filePath;
+}
+
+async function renderStatusCard(data, options = {}) {
+  const html = buildStatusCardHtml(data);
+  const { png, width, height } = await renderHtmlToPng(html, {
+    width: STATUS_CARD_WIDTH,
+    executablePath: options.executablePath,
+    signal: options.signal,
+  });
+  return { png, html, width, height };
+}
+
+async function renderNotifyCard(data, options = {}) {
+  const html = buildNotifyCardHtml(data);
+  const { png, width, height } = await renderHtmlToPng(html, {
+    width: NOTIFY_CARD_WIDTH,
+    executablePath: options.executablePath,
+    signal: options.signal,
+  });
+  return { png, html, width, height };
+}
+
+module.exports = {
+  MAX_RENDER_FILES,
+  STATUS_CARD_WIDTH,
+  NOTIFY_CARD_WIDTH,
+  escapeHtml,
+  formatBeijingTime,
+  splitNameParts,
+  resolveChromeExecutable,
+  buildStatusCardHtml,
+  buildNotifyCardHtml,
+  renderHtmlToPng,
+  renderStatusCard,
+  renderNotifyCard,
+  saveRenderedPng,
+  pruneRendersDir,
+};

@@ -1,0 +1,6 @@
+{
+  "name": "eye_claude",
+  "description": "Claude菊花万花筒",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

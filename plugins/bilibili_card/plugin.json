@@ -1,0 +1,6 @@
+{
+  "name": "bilibili_card",
+  "description": "Bilibili video link card",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

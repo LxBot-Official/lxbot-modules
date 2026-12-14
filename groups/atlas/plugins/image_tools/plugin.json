@@ -1,0 +1,6 @@
+{
+  "name": "image_tools",
+  "description": "图片对称、变形、画风、GIF 动画和连招",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

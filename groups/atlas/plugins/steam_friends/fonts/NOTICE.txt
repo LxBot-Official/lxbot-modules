@@ -1,0 +1,78 @@
+WOFF2 subsets for offline text fallback in Steam cards.
+Original fonts and SHA-256 checksums are listed below. These are unhinted, subset versions, distributed under the SIL Open Font License 1.1. The Noto and STIX license texts are included alongside these files.
+
+NotoSans.woff2  Copyright 2015-2021 Google LLC. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSans/NotoSans-Regular.ttf
+  SHA-256 b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5
+
+NotoSansSymbols2.woff2  Copyright 2017 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansSymbols2/NotoSansSymbols2-Regular.ttf
+  SHA-256 630846d528dbe4c4981370a4d0a9475a1fd1491a129bb411f8e157cdb5de13c6
+
+NotoSansSymbols.woff2  Copyright 2016 Google LLC. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansSymbols/NotoSansSymbols-Regular.ttf
+  SHA-256 8f02f31959bbdf6061547a188248e13f84dc5fdd940326ec494675f453f072bb
+
+NotoSansMath.woff2  Copyright 2018 Google LLC. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansMath/NotoSansMath-Regular.ttf
+  SHA-256 80b61fd613d3519197e64fff6f7e71fdc7f3e6526440ea4115b554ef7fd59af7
+
+NotoSansArabic.woff2  Copyright 2015-2021 Google LLC. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansArabic/NotoSansArabic-Regular.ttf
+  SHA-256 ceea25b464a656dc3b26849bab9356740401af62aedf1bfa8b7f0d9b75925b1b
+
+NotoSansHebrew.woff2  Copyright 2019 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansHebrew/NotoSansHebrew-Regular.ttf
+  SHA-256 a7fa16fffb27bedb060a0866267c29e9859aeb9c21cc33f5b3aaf6eb062eca85
+
+NotoSansArmenian.woff2  Copyright 2015-2019 Google LLC. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansArmenian/NotoSansArmenian-Regular.ttf
+  SHA-256 c3332abfe298018517d7f5b687a9c0f5c92f163ea9258f23934eaa7a9378f40e
+
+NotoSansGeorgian.woff2  Copyright 2019 Google LLC. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansGeorgian/NotoSansGeorgian-Regular.ttf
+  SHA-256 b36ab61cbdd820ffd32f957f704f5bf0c53655e820b7a64001091058919a11a6
+
+NotoSansLao.woff2  Copyright 2017 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansLao/NotoSansLao-Regular.ttf
+  SHA-256 4a64d40850990992913d4be44b2e87a93d52f76882c1f0c0755edcb12ec57aa2
+
+NotoSansThai.woff2  Copyright 2016 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansThai/NotoSansThai-Regular.ttf
+  SHA-256 404ddfb5ed0aaa6b6ec8a85700d682978992062d67da93903967b56cbd9a4acc
+
+NotoSansKannada.woff2  Copyright 2018-2022 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansKannada/NotoSansKannada-Regular.ttf
+  SHA-256 5c804033c57f2c2844b1cd425f45b9a78d81d2f71bf358351b24258ebe168aea
+
+NotoSansNKo.woff2  Copyright 2017 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansNKo/NotoSansNKo-Regular.ttf
+  SHA-256 389f4082894bf1833dc5f140a282496114366b410779fbb16b3486f4660e9313
+
+NotoSansCanadianAboriginal.woff2  Copyright 2018-2022 Google LLC. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansCanadianAboriginal/NotoSansCanadianAboriginal-Regular.ttf
+  SHA-256 70735441641a0a90f9f1baa45c7340deea77f19c5829fc71162bb443acad2ca7
+
+NotoSansCoptic.woff2  Copyright 2017 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansCoptic/NotoSansCoptic-Regular.ttf
+  SHA-256 7f3e5f77493cdcd27ac58a5a647572e59fd1b62496d7b998b0101846a20b727a
+
+NotoSansTifinagh.woff2  Copyright 2019 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansTifinagh/NotoSansTifinagh-Regular.ttf
+  SHA-256 72066fbbf300dc08644b1f1a30fa25b205c9c15c82e1566d1f4aae2ebf00659c
+
+NotoSansOldItalic.woff2  Copyright 2017 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansOldItalic/NotoSansOldItalic-Regular.ttf
+  SHA-256 56463fbf56606bfaecee13240a28024baca03cf64bfa5c81fc62f810b9e519b1
+
+NotoSansLisu.woff2  Copyright 2019 Google Inc. All Rights Reserved. NotoSansLisu.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansLisu/NotoSansLisu-Regular.ttf
+  SHA-256 7e06cb8eb69b5b10641eee665e82770ad361aefffa752b1dcae467bb1e661f09
+
+NotoSansOgham.woff2  Copyright 2017 Google Inc. All Rights Reserved.
+  https://raw.githubusercontent.com/notofonts/noto-fonts/main/hinted/ttf/NotoSansOgham/NotoSansOgham-Regular.ttf
+  SHA-256 1da5a359c6771d7cffc30159a787f432d89496122e689b2f07913693fb91d719
+
+RadicalExtension.woff2  Copyright 2001-2021 The STIX Fonts Project Authors (https://github.com/stipub/stixfonts)
+  https://raw.githubusercontent.com/google/fonts/main/ofl/stixtwomath/STIXTwoMath-Regular.ttf
+  SHA-256 562551b15b836e6e01d1b7350909baf3c8c8d83260c1190fbf4544333e6936de

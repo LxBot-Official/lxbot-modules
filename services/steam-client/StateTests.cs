@@ -1,0 +1,144 @@
+using System;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Threading.Tasks;
+using SteamKit2;
+using SteamKit2.Internal;
+using Details = SteamKit2.Internal.CPlayer_GetPlayerLinkDetails_Response.PlayerLinkDetails;
+
+static class StateTests
+{
+    public static async Task<int> Run()
+    {
+        await TestFriends();
+        var directory = Directory.CreateTempSubdirectory();
+        var key = RandomNumberGenerator.GetBytes(32);
+        var owner = new Identity("synthetic", 76561197960265851);
+        var legacy = JsonSerializer.SerializeToUtf8Bytes(new {
+            Binding = owner, Token = "test-only", Mailboxes = new { pending = 1 }
+        });
+        var format = "steam-client/account/v2"u8.ToArray();
+        var file = new byte[format.Length + 28 + legacy.Length];
+        format.CopyTo(file, 0);
+        RandomNumberGenerator.Fill(file.AsSpan(format.Length, 12));
+        using var cipher = new AesGcm(key, 16);
+        cipher.Encrypt(file.AsSpan(format.Length, 12), legacy, file.AsSpan(format.Length + 28),
+            file.AsSpan(format.Length + 12, 16), format);
+        try
+        {
+            var path = Path.Combine(directory.FullName, "account.bin");
+            var keyPath = Path.Combine(directory.FullName, "test-key");
+            File.WriteAllBytes(keyPath, key);
+            File.WriteAllBytes(path, file);
+            using var first = new PrivateState(PrivateState.Connect());
+            await first.Restore(directory.FullName, keyPath);
+            if (File.Exists(path) || first.Data != new Account(owner, "test-only")) throw new Exception("Migration failed");
+            var archive = File.ReadAllBytes(Path.Combine(directory.FullName, "mailboxes.bin"));
+            var plain = new byte[archive.Length - format.Length - 28];
+            cipher.Decrypt(archive.AsSpan(format.Length, 12), archive.AsSpan(format.Length + 28),
+                archive.AsSpan(format.Length + 12, 16), plain, format);
+            using var json = JsonDocument.Parse(plain);
+            if (json.RootElement.GetProperty("Token").ValueKind != JsonValueKind.Null ||
+                json.RootElement.GetProperty("Mailboxes").GetProperty("pending").GetInt32() != 1)
+                throw new Exception("Archive failed");
+            using var stale = new PrivateState(PrivateState.Connect());
+            await stale.Restore(directory.FullName, null);
+            if (stale.Data != first.Data || !await first.Bind(owner, "updated")) throw new Exception("Restore failed");
+            try
+            {
+                await stale.Bind(owner, "stale");
+                throw new Exception("Stale write accepted");
+            }
+            catch (CredentialException) { }
+            if (stale.Data.Token != "updated" || await first.Bind(new("other", 123), "other"))
+                throw new Exception("Binding changed unexpectedly");
+            await first.Save(new(null, null));
+            using var last = new PrivateState(PrivateState.Connect());
+            await last.Restore(directory.FullName, null);
+            if (last.Data != new Account(null, null)) throw new Exception("Logout failed");
+            return 0;
+        }
+        finally { directory.Delete(true); }
+    }
+
+    static async Task TestFriends()
+    {
+        const ulong friend = 76561197960265851;
+        const ulong pending = friend + 1;
+        var client = new SteamClient();
+        var roster = new Friends(client);
+        void Receive(EMsg type, byte[] packet)
+        {
+            client.GetHandler<SteamFriends>()!.HandleMsg(new PacketClientMsgProtobuf(type, packet));
+            switch (client.GetCallback())
+            {
+                case SteamFriends.FriendsListCallback list: roster.Update(list); break;
+                case SteamFriends.PersonaStateCallback persona: roster.Update(persona); break;
+                default: throw new Exception("Missing Steam callback");
+            }
+        }
+        void List(bool incremental, params (ulong Id, EFriendRelationship Relation)[] entries)
+        {
+            var packet = new ClientMsgProtobuf<CMsgClientFriendsList>(EMsg.ClientFriendsList);
+            packet.Body.bincremental = incremental;
+            foreach (var entry in entries)
+                packet.Body.friends.Add(new() { ulfriendid = entry.Id, efriendrelationship = (uint)entry.Relation });
+            Receive(packet.MsgType, packet.Serialize());
+        }
+        void Persona(EClientPersonaStateFlag flags, CMsgClientPersonaState.Friend data)
+        {
+            var packet = new ClientMsgProtobuf<CMsgClientPersonaState>(EMsg.ClientPersonaState);
+            packet.Body.status_flags = (uint)flags;
+            data.friendid = friend;
+            packet.Body.friends.Add(data);
+            Receive(packet.MsgType, packet.Serialize());
+        }
+        if (roster.List(EFriendRelationship.Friend).Item1 != 409) throw new Exception("Unsynced roster");
+        List(false, (friend, EFriendRelationship.Friend), (pending, EFriendRelationship.RequestRecipient),
+            (friend + 2, EFriendRelationship.RequestInitiator), (friend + 3, EFriendRelationship.Blocked));
+        if (roster.List(EFriendRelationship.RequestRecipient).Item2 is not Profile[] requests ||
+            requests.Length != 1 || requests[0].steamId != pending.ToString()) throw new Exception("Wrong invitations");
+        Persona(EClientPersonaStateFlag.PlayerName, new() { player_name = "Example" });
+        Persona(EClientPersonaStateFlag.Presence | EClientPersonaStateFlag.GameExtraInfo,
+            new() { persona_state = (uint)EPersonaState.Online, gameid = 42, game_played_app_id = 42, game_name = "Test" });
+        var snapshot = (Profile[])roster.List(EFriendRelationship.Friend).Item2;
+        if (snapshot is not [{ name: "Example", presence: "Online", game: { appId: 42, name: "Test" } }])
+            throw new Exception("Missing presence");
+        Persona(EClientPersonaStateFlag.GameExtraInfo, new());
+        if ((await roster.Player(friend)).Item2 is not Profile { presence: "Online", game: null })
+            throw new Exception("Stale game");
+        if (Friends.Accepted(pending, new() { friend_relationship = (uint)EFriendRelationship.Friend }).Item1 != 200 ||
+            Friends.Accepted(pending, new() { invite_sent = true }).Item1 != 409 ||
+            Friends.Accepted(pending, new() { result = (int)EResult.AccessDenied }).Item1 != 502 ||
+            Friends.Declined(pending, new() { friend_relationship = (uint)EFriendRelationship.None }).Item1 != 200 ||
+            Friends.Declined(pending, new()).Item1 != 409) throw new Exception("Incorrect response confirmation");
+        if (roster.NextRequest() != pending) throw new Exception("Wrong auto-accept target");
+        var change = new TaskCompletionSource<EFriendRelationship>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var confirmation = Friends.Confirm(pending, true, Friends.Accepted(pending, new()), change.Task);
+        change.SetResult(EFriendRelationship.Friend);
+        if ((await confirmation).Item1 != 200 ||
+            (await Friends.Confirm(pending, false, Friends.Declined(pending, new()), change.Task)).Item1 != 409 ||
+            (await Friends.Confirm(pending, true, Friends.Accepted(pending, new() { result = (int)EResult.Fail }), change.Task)).Item1 != 502)
+            throw new Exception("Unconfirmed reply did not match the relationship update");
+        roster.RemoveHandledRequest(pending);
+        if (roster.NextRequest() != null) throw new Exception("Unexpected auto-accept target");
+        if ((await roster.Respond(pending, false)).Item1 != 409) throw new Exception("Repeated decision");
+        List(true, (pending, EFriendRelationship.None));
+        foreach (var id in new[] { friend, pending, friend + 2, friend + 3 })
+            foreach (var accept in new[] { true, false })
+                if ((await roster.Respond(id, accept)).Item1 != 409) throw new Exception("Invalid invitation");
+        List(false, (pending, EFriendRelationship.RequestRecipient), (pending + 1, EFriendRelationship.RequestRecipient));
+        if (roster.NextRequest() != pending + 1 || roster.NextRequest() != pending)
+            throw new Exception("One failing request starved another");
+        List(false);
+        if (((Profile[])roster.List(EFriendRelationship.Friend).Item2).Length != 0)
+            throw new Exception("Stale friends");
+        var details = new Details {
+            public_data = new() { steamid = friend, persona_name = "Example" },
+            private_data = new() { account_name = "hidden", game_id = 42, game_extra_info = "hidden", game_is_private = true }
+        };
+        if (Profile.From(details) != new Profile(friend.ToString(), "Example"))
+            throw new Exception("Private data exposed");
+    }
+}

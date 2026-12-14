@@ -1,0 +1,6 @@
+{
+  "name": "tts",
+  "description": "文字转语音",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

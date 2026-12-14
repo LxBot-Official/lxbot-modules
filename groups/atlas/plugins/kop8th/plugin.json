@@ -1,0 +1,6 @@
+{
+  "name": "kop8th",
+  "description": "KOP 8th 舞萌预选榜与冠军竞猜",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}

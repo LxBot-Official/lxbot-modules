@@ -1,0 +1,6 @@
+{
+  "name": "currency",
+  "description": "法币与加密货币汇率换算",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}
