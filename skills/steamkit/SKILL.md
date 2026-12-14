@@ -11,7 +11,7 @@ const friends = await ctx.steam.call('Friends.List')
 const profile = await ctx.steam.call('Friends.GetPlayer', { steamId })
 ```
 
-授权会话可用 `Friends.AcceptNext` 自动同意一条入站申请，返回 `{ accepted }`。Owner 私聊可用 `Friends.ListRequests` 查询申请、`Friends.Accept` 或 `Friends.Decline` 传 `{ steamId }` 处理。写操作结果不确定时先查状态。扫码和退出用 Owner 私聊 `/steam-account login` 和 `/steam-account logout`。
+群聊和私聊都可用 `Friends.ListRequests` 查询申请，向 `Friends.Accept` 或 `Friends.Decline` 传 `{ steamId }` 处理指定申请。`Friends.AcceptNext` 由已授权会话的定时任务调用，每次自动同意一条入站申请，返回 `{ accepted }`。扫码和退出用 Owner 私聊 `/steam-account login` 和 `/steam-account logout`。
 
 用 `services` 工具查询 `steam-client` 时，GET `/status` 取得当前账号和连接状态，GET `/friends` 查好友，POST `/player` 按 `steamId` 查玩家。请求的 `body` 是 JSON 字符串。
 
@@ -25,7 +25,7 @@ const profile = await ctx.steam.call('Friends.GetPlayer', { steamId })
 
 将请求体换成 `{"action":"describe","method":"Player.GetUserAchievements"}` 查看参数。实际请求使用 `{"action":"call","method":"Player.GetUserAchievements","parameters":{"steamid":"76561197960265851","appid":730}}` 的 JSON 字符串，示例 ID 需替换为实际目标。SteamID64 和其他 uint64 传十进制字符串。字段名区分大小写。枚举按列出的数字传入。
 
-使用 `services` 时，`list` 和 `describe` 走 `/rpc`，`call` 使用描述里的 `path`。插件只需注入 `steam`，由客户端选择路径。账号私有操作在 Owner 私聊通过 `/rpc/owner` 执行，登录材料与会话密钥留在服务内。
+使用 `services` 时，`list` 和 `describe` 走 `/rpc`，`call` 使用描述里的 `path`。插件注入 `steam` 后由客户端选择路径。SDK 方法默认共享，包括好友管理、发送 Steam 消息、通知和社区操作。涉及聊天记录、家庭组、私密游戏与笔记、云文件、设备绑定、账号授权或资金与物品消耗等操作时，按 `describe` 返回的 `owner-dm` 标记在 Owner 私聊使用 `/rpc/owner`。登录材料与会话密钥留在服务内。
 
 ```js
 const methods = await ctx.steam.list('Player')
@@ -35,7 +35,7 @@ const games = await ctx.steam.call('Player.GetOwnedGames', {
 })
 ```
 
-主动申请好友时，将对方的个人 SteamID64 字符串传给 `Player.AddFriend`。SDK 参数用小写 `steamid`。看 `result`、`invite_sent` 和 `friend_relationship`，已发出申请和已成为好友是两个状态。撤销发出的申请用 `Player.RemoveFriend`。指定处理入站申请、移除现有好友及 `FriendsList.GetFriendsList` 在 Owner 私聊执行。生成可分享的好友邀请可用 `UserAccount.CreateFriendInviteToken`，按需要给 `invite_limit` 和 `invite_duration`（秒）。
+主动申请好友时，将对方的个人 SteamID64 字符串传给 `Player.AddFriend`。SDK 参数用小写 `steamid`。看 `result`、`invite_sent` 和 `friend_relationship`，已发出申请和已成为好友是两个状态。用 `FriendsList.GetFriendsList` 查询关系，`Player.RemoveFriend` 可撤销发出的申请或移除好友。生成可分享的好友邀请可用 `UserAccount.CreateFriendInviteToken`，按需要给 `invite_limit` 和 `invite_duration`（秒）。
 
 ```js
 const result = await ctx.steam.call('Player.AddFriend', { steamid: targetSteamId })

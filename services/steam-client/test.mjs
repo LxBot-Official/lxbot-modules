@@ -95,7 +95,12 @@ test('discovers SDK reads, writes and notifications and validates protobuf field
     for (const steamid of [undefined, 123, '123', '103582791429521412'])
       assert.equal((await rpc({ action: 'call', method, parameters: { steamid } }))[0], 400);
   }
-  for (const method of ['FriendMessages.GetRecentMessages', 'FriendsList.GetFriendsList', 'UserAccount.GetClientWalletDetails']) {
+  for (const method of ['FriendsList.GetFriendsList', 'FriendsList.SetFavorites', 'FriendMessages.SendMessage',
+    'ChatRoom.SendChatMessage', 'Player.IgnoreFriend', 'SteamNotification.MarkNotificationsRead', 'PublishedFile.Update']) {
+    assert.equal((await rpc({ action: 'call', method }))[0], 409, method);
+  }
+  for (const method of ['FriendMessages.GetRecentMessages', 'ChatRoom.GetMessageHistory', 'UserAccount.GetClientWalletDetails',
+    'Inventory.PurchaseFinalize', 'LoyaltyRewards.RedeemPoints', 'Cloud.ShareFile', 'FamilyGroups.RequestPurchase']) {
     const call = { action: 'call', method, owner: true };
     assert.equal((await rpc(call))[0], 403);
     assert.equal((await request('rpc/owner', call))[0], 409);

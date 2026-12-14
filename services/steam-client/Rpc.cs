@@ -12,7 +12,7 @@ using SteamKit2.Internal;
 
 sealed record RpcRequest(string action, string? method, JsonElement parameters, string? filter);
 
-sealed class Rpc
+sealed class Rpc(SteamUnifiedMessages messages)
 {
     sealed class IntegerConverter<T> : JsonConverter<T> where T : struct, System.Numerics.IBinaryInteger<T>
     {
@@ -79,34 +79,27 @@ sealed class Rpc
         return methods;
     }
 
-    static bool OwnerOnly(MethodInfo method) => method.DeclaringType!.Name switch
-    {
-        "Player" => method.Name is "GetPlayerLinkDetails" or "GetRecentPlaytimeSessionsForChild"
-            or "GetMutualFriendsForIncomingInvites" or "GetNicknameList" or "GetTextFilterWords"
-            or "GetPerFriendPreferences" or "SetPerFriendPreferences" or "AcceptSSA" or "IgnoreFriend"
-            or "SetCommunityPreferences" or "RecordDisconnectedPlaytime",
-        "UserAccount" => method.Name is not ("CreateFriendInviteToken" or "ViewFriendInviteToken"),
-        "Store" => method.Name is "RegisterCDKey" or "UpdatePackageReservations" or "QueueWishlistDemoEmailToFire",
-        "PublishedFile" => method.Name is "Delete" or "Update" or "Publish" or "SetSubscriptionListFromCollection"
-            or "SanctionPublishedFile" or "AcquitPublishedFile",
-        "Community" => method.Name is "DeleteCommentFromThread" or "SanctionComment" or "SetRecommendationBotReviewStatus",
-        "Broadcast" => method.Name is "GetBroadcastUploadStats" or "EndBroadcastSession" or "RemoveUserChatText",
-        "StoreBrowse" or "StoreQuery" or "Econ" or "EconMarket" or "CommunityLinkFilter"
-            or "GameServers" or "SteamTV" or "Workshop" or "UserNews" or "UserGameActivity"
-            or "UserReviews" or "Chat" => false,
-        _ => true
-    };
+    static bool OwnerOnly(string method) =>
+        method.StartsWith("FamilyGroups.", StringComparison.Ordinal) ||
+        method.StartsWith("CloudConfigStore.", StringComparison.Ordinal) ||
+        method.StartsWith("UserGameNotes.", StringComparison.Ordinal) ||
+        method.StartsWith("AccountPrivateApps.", StringComparison.Ordinal) ||
+        method.StartsWith("LoyaltyRewards.RedeemPoints", StringComparison.Ordinal) ||
+        method is
+            "FriendMessages.GetRecentMessages" or "FriendMessages.GetActiveMessageSessions" or "ChatRoom.GetMessageHistory"
+            or "Player.GetPlayerLinkDetails" or "Player.GetRecentPlaytimeSessionsForChild" or "Player.AcceptSSA"
+            or "UserAccount.GetClientWalletDetails" or "UserAccount.CancelLicenseForApp"
+            or "Inventory.GetUserPurchaseInfo" or "Inventory.PurchaseInit" or "Inventory.PurchaseFinalize"
+            or "Inventory.ConsumeItem" or "Inventory.ExchangeItem" or "LoyaltyRewards.AddReaction"
+            or "Store.RegisterCDKey" or "Store.UpdatePackageReservations"
+            or "Cloud.ShareFile" or "Cloud.GetFileDetails" or "Cloud.GetSingleFileInfo" or "Cloud.EnumerateUserFiles"
+            or "Cloud.GetAppFileChangelist" or "Cloud.Delete" or "Cloud.ClientDeleteFile"
+            or "AccountHardware.GetSavedHardwareList" or "AccountHardware.QueryAccountsRegisteredToController"
+            or "AccountHardware.CompleteSteamControllerRegistration" or "AccountHardware.DeRegisterSteamController"
+            or "AccountHardware.RegisterSteamController" or "AccountHardware.RegisterSteamMachine"
+            or "AccountHardware.RegisterValveIndexComponent";
 
-    readonly SteamUnifiedMessages messages;
-    readonly SteamFriends friends;
-    readonly Friends roster;
     readonly Dictionary<Type, object> services = new();
-    public Rpc(SteamClient client, Friends roster)
-    {
-        messages = client.GetHandler<SteamUnifiedMessages>()!;
-        friends = client.GetHandler<SteamFriends>()!;
-        this.roster = roster;
-    }
 
     object Service(Type type)
     {
@@ -155,7 +148,7 @@ sealed class Rpc
         if (request.method == null || !Methods.TryGetValue(request.method, out var method))
             return Reply(404, new { error = "unknown_method" });
         var type = method.GetParameters()[0].ParameterType;
-        var restricted = OwnerOnly(method);
+        var restricted = OwnerOnly(request.method);
         var notification = method.ReturnType == typeof(void);
         if (request.action == "describe")
             return Reply(200, new { method = request.method, parameters = Describe(type, new()), notification,
@@ -173,14 +166,6 @@ sealed class Rpc
         if (target.HasValue && new PlayerQuery(target.Value.ToString()).Id() == null)
             return Reply(400, new { error = "invalid_steam_id" });
         if (session == null) return Reply(409, new { error = "not_online", status });
-        if (!owner && target.HasValue)
-        {
-            if (!session.roster.Synchronized) return Reply(409, new { error = "friends_syncing" });
-            var relationship = session.friends.GetFriendRelationship(new SteamID(target.Value));
-            if (input is CPlayer_AddFriend_Request ? relationship == EFriendRelationship.RequestRecipient :
-                relationship != EFriendRelationship.RequestInitiator)
-                return Reply(403, new { error = "owner_scope_required" });
-        }
         var result = method.Invoke(session.Service(method.DeclaringType!), new[] { input });
         if (notification) return Reply(200, new { dispatched = true });
         dynamic job = result!;

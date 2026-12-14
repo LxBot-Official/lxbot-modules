@@ -116,7 +116,7 @@ async Task Run(CancellationToken stop)
                         lock (gate)
                         {
                             friends = roster;
-                            rpc = new Rpc(client, roster);
+                            rpc = new Rpc(client.GetHandler<SteamUnifiedMessages>()!);
                             status = "online";
                         }
                         attempt = 0;

@@ -308,7 +308,7 @@
       }
     },
     "plugins/steam_client": {
-      "version": "47b1f3e66d5d4faf58db47905ef4197ed195dbe5287145310df7d1dbcc3d4213",
+      "version": "ef7053c3069e999d26f5e6dcb3fa06184e4469f427f17ed151287a9f7d334ed8",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -317,14 +317,14 @@
       ],
       "release": {
         "source": "home",
-        "revision": "56d1e8d4a0d004106eb8c615e478f59aaa31815e40ed12e5226db4f18e66d343",
-        "version": "47b1f3e66d5d4faf58db47905ef4197ed195dbe5287145310df7d1dbcc3d4213"
+        "revision": "319538fbeb9b7c9a5e5357a29aab145b11039da915169c3bceb91ca855f7c63b",
+        "version": "ef7053c3069e999d26f5e6dcb3fa06184e4469f427f17ed151287a9f7d334ed8"
       },
       "files": {
-        "index.mjs": "4382fd6ce0e32e3c6b0db6098e8f64042fa3fdac",
+        "index.mjs": "48b99ca27708f6403d3e5e8395bd7150f0ff3397",
         "plugin.json": "ef2e59bea35a2938cab615148210b6ca2a42cf09",
-        "rpc.test.mjs": "4db76dafeb33a41087c13392147fb48a5300feef",
-        "test.mjs": "e285c9f9ac6985a90e0c8c9094dec23bc6e77773"
+        "rpc.test.mjs": "9c6cc581806e051f83353866433d1b2a7a381602",
+        "test.mjs": "f976b673c41b927af4b8b8749f26d525ed950001"
       }
     },
     "plugins/tts": {
@@ -460,7 +460,7 @@
       }
     },
     "services/steam-client": {
-      "version": "65acf31d2df23490299e4f660d4937ecde25719fa8a1ce1546eefbf2e2f1d269",
+      "version": "9c2bcea4586aaaaeefe095950c3709233667ab36934c995cbf5d318aa7d4670b",
       "dependencies": [
         "Node.js 24",
         "bash",
@@ -477,21 +477,21 @@
       ],
       "release": {
         "source": "home",
-        "revision": "085f3810689e04c285d73729b02b4d4e383dd4c599f217548da6cf312bbf6855",
-        "version": "65acf31d2df23490299e4f660d4937ecde25719fa8a1ce1546eefbf2e2f1d269"
+        "revision": "0fc6c6f789b1a7977c8a669472ad401e2dac41477a2748d3264af6b9417d3fe5",
+        "version": "9c2bcea4586aaaaeefe095950c3709233667ab36934c995cbf5d318aa7d4670b"
       },
       "files": {
         "Client.runtimeconfig.json": "f74ef4b645b81889b98f3b8117e1b270f5c0eaf6",
         "Connection.cs": "1c3b7d423a61d259e980312e5733157a74f40e7d",
         "Friends.cs": "4242999e5100b67925de0d058ce4a1e8e91f8ffc",
         "PrivateState.cs": "04fe7296f62836683980618cf25cd40a7f006d5c",
-        "Program.cs": "464cec862573e599ff0c5ac72e6d85c05df3279e",
-        "Rpc.cs": "9ee1cf655da75922910e41997c4e1f3f0f4dfc71",
-        "StateTests.cs": "57f4980efcd35583edece90e346e3ce8631d5791",
+        "Program.cs": "a6e48f1b51a09abede188ebed95e7b9a58f93c47",
+        "Rpc.cs": "7bd1d312e9f5c45079d0bcb7e0a97212e5cc3779",
+        "StateTests.cs": "e316a3ac6a298ffbdd52eaf213d2e02ce5d5bc8b",
         "qr.cjs": "93db630aa0b002d883479a9f0270d0a97e463e37",
-        "service.json": "9ebd2df3cb63d8f0bd08dbdd72228f7de34fcb9c",
+        "service.json": "abc3f82a4d75b4ce4ec487acb285ef74ceb55520",
         "start.sh": "e57c636dcb4c7de41e30bce9d293196bf6875f17",
-        "test.mjs": "8206e87cda166dcec97b35e3c3fad4dae7a35803"
+        "test.mjs": "ea922f070d0f7954d3d1b7f2f13b5d7147c3570a"
       }
     },
     "skills/browser": {
@@ -605,18 +605,18 @@
       }
     },
     "skills/steamkit": {
-      "version": "2832a33e078651481d7a02a2b8a46cc7f1fa33ef2d3489f00c62b40500f8ab57",
+      "version": "a4f15b02d1001872723d26e2253c0c7585908f77de8e754d49393f18280972b3",
       "dependencies": [
         "plugins/steam_client",
         "steam-client (private admission)"
       ],
       "release": {
         "source": "home",
-        "revision": "fe6b0b2a0b6854840ac444b2c89b5e801239668d9b43791bf4de48864e9dcfc4",
-        "version": "2832a33e078651481d7a02a2b8a46cc7f1fa33ef2d3489f00c62b40500f8ab57"
+        "revision": "2afb51b9c1e6e2b9c5e4ef57ca65f32d43b34f8df5e6a184119d5ae8ae82121a",
+        "version": "a4f15b02d1001872723d26e2253c0c7585908f77de8e754d49393f18280972b3"
       },
       "files": {
-        "SKILL.md": "3dbe7c747db583cef243a4ee5bcfc5b3cb0d53cb"
+        "SKILL.md": "8cfbe28ba231bc9244684083de909d1b813bbd70"
       }
     },
     "skills/stickers": {

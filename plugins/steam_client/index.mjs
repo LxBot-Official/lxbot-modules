@@ -4,10 +4,10 @@ const routes = {
   'Account.Status': { path: '/status' },
   'Friends.List': { path: '/friends' },
   'Friends.GetPlayer': { path: '/player', player: true },
-  'Friends.ListRequests': { path: '/friend-requests', access: 'owner-dm' },
+  'Friends.ListRequests': { path: '/friend-requests' },
   'Friends.AcceptNext': { path: '/friend-requests/accept-next', access: 'authorized-conversation' },
-  'Friends.Accept': { path: '/friend-requests/accept', player: true, access: 'owner-dm' },
-  'Friends.Decline': { path: '/friend-requests/decline', player: true, access: 'owner-dm' },
+  'Friends.Accept': { path: '/friend-requests/accept', player: true },
+  'Friends.Decline': { path: '/friend-requests/decline', player: true },
 };
 
 export default {
@@ -42,8 +42,8 @@ export default {
       async describe(method) {
         if (typeof method !== 'string') throw Error('unknown_method');
         if (!Object.hasOwn(routes, method)) return rpc('describe', { method });
-        const { player, access } = routes[method];
-        return { method, parameters: player ? { steamId: 'uint64-string' } : {}, ...(access && { access }) };
+        const { player, access = 'shared' } = routes[method];
+        return { method, parameters: player ? { steamId: 'uint64-string' } : {}, access };
       },
       async call(method, parameters = {}) {
         if (typeof method !== 'string') throw Error('unknown_method');

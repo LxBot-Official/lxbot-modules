@@ -112,7 +112,7 @@ test('consumers receive player presence, game details and incoming requests via 
       });
     },
   });
-  const result = await ctx.command('/read-players', owner);
+  const result = await ctx.command('/read-players', { scene: 'group', isOwner: false });
   assert.deepEqual(JSON.parse(result.messages[0].text), Object.values(replies));
 });
 

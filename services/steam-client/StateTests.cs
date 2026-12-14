@@ -72,7 +72,7 @@ static class StateTests
     static async Task TestRpc()
     {
         var client = new SteamClient();
-        var rpc = new Rpc(client, new Friends(client));
+        var rpc = new Rpc(client.GetHandler<SteamUnifiedMessages>()!);
         var (_, catalog) = await Rpc.Dispatch(new("list", null, default, null), null, "signed_out", false);
         var methods = (string[])catalog;
         foreach (var method in methods)
@@ -83,7 +83,8 @@ static class StateTests
                 ? JsonSerializer.SerializeToElement(new { steamid = "76561197960265851" }) : default;
             try
             {
-                var (code, result) = await Rpc.Dispatch(new("call", method, parameters, null), rpc, "signed_out", true);
+                var owner = info.GetProperty("access").GetString() == "owner-dm";
+                var (code, result) = await Rpc.Dispatch(new("call", method, parameters, null), rpc, "signed_out", owner);
                 if (!info.GetProperty("notification").GetBoolean() || code != 200 ||
                     !JsonSerializer.SerializeToElement(result).GetProperty("dispatched").GetBoolean())
                     throw new Exception($"Unexpected disconnected SDK response for {method}");
@@ -151,14 +152,9 @@ static class StateTests
         if (roster.List(EFriendRelationship.Friend).Item1 != 409) throw new Exception("Unsynced roster");
         List(false, (friend, EFriendRelationship.Friend), (pending, EFriendRelationship.RequestRecipient),
             (friend + 2, EFriendRelationship.RequestInitiator), (friend + 3, EFriendRelationship.Blocked));
-        var rpc = new Rpc(client, roster);
-        foreach (var (method, target) in new[] { ("Player.AddFriend", pending), ("Player.RemoveFriend", pending), ("Player.RemoveFriend", friend) })
-        {
-            var parameters = JsonSerializer.SerializeToElement(new { steamid = target.ToString() });
-            if ((await Rpc.Dispatch(new("call", method, parameters, null), rpc, "online", false)).Item1 != 403)
-                throw new Exception("Unscoped relationship change");
-        }
-        foreach (var (method, target) in new[] { ("Player.AddFriend", friend + 4), ("Player.RemoveFriend", friend + 2) })
+        var rpc = new Rpc(client.GetHandler<SteamUnifiedMessages>()!);
+        foreach (var (method, target) in new[] { ("Player.AddFriend", pending), ("Player.RemoveFriend", pending),
+            ("Player.RemoveFriend", friend), ("Player.AddFriend", friend + 4), ("Player.RemoveFriend", friend + 2) })
         {
             var parameters = JsonSerializer.SerializeToElement(new { steamid = target.ToString() });
             try
