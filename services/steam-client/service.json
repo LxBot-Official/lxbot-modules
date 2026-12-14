@@ -1,5 +1,5 @@
 {
-  "description": "SteamKit2 常驻连接。POST /rpc 支持 {action:'list',filter?}、{action:'describe',method}、{action:'call',method,parameters}，详见 steamkit 技能。GET /status 查询账号，GET /friends 返回好友与游戏状态，POST /player {steamId} 查询玩家。SteamID64 用十进制字符串。授权会话 POST /friend-requests/accept-next {} 自动接受一条入站申请。Owner 私聊 GET /friend-requests、POST /friend-requests/accept 或 /friend-requests/decline {steamId} 处理申请，POST /login 通过 owner-image 授权，POST /logout 退出。",
+  "description": "SteamKit2 常驻连接。POST /rpc 直接调用 SDK 读写方法和单向通知，先用 {action:'list',filter?}、{action:'describe',method} 查看字段和路径，再发 {action:'call',method,parameters}。Player.AddFriend 传 {steamid} 十进制字符串主动申请。账号私有操作走 Owner 私聊 /rpc/owner。GET /status 查账号，GET /friends 查好友，POST /player {steamId} 查玩家。申请处理和扫码详见 steamkit 技能。",
   "state": "private",
   "lifetime": "admission",
   "command": ["bash", "start.sh"],
@@ -8,6 +8,7 @@
   "operations": [
     {"method":"GET","path":"/status"},
     {"method":"POST","path":"/rpc"},
+    {"method":"POST","path":"/rpc/owner"},
     {"method":"POST","path":"/login"},
     {"method":"POST","path":"/logout"},
     {"method":"GET","path":"/friends"},

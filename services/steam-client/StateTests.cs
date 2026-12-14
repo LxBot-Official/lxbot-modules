@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -71,17 +72,29 @@ static class StateTests
     static async Task TestRpc()
     {
         var client = new SteamClient();
-        var messages = client.GetHandler<SteamUnifiedMessages>()!;
-        var rpc = new Rpc(messages);
-        foreach (var method in new[] { "Player.GetOwnedGames", "Player.GetUserAchievements" })
+        var rpc = new Rpc(client, new Friends(client));
+        var (_, catalog) = await Rpc.Dispatch(new("list", null, default, null), null, "signed_out", false);
+        var methods = (string[])catalog;
+        foreach (var method in methods)
         {
+            var (_, descriptor) = await Rpc.Dispatch(new("describe", method, default, null), null, "signed_out", false);
+            var info = JsonSerializer.SerializeToElement(descriptor);
+            var parameters = method is "Player.AddFriend" or "Player.RemoveFriend"
+                ? JsonSerializer.SerializeToElement(new { steamid = "76561197960265851" }) : default;
             try
             {
-                await Rpc.Dispatch(new("call", method, default, null), rpc, "signed_out");
-                throw new Exception("Disconnected SDK call succeeded");
+                var (code, result) = await Rpc.Dispatch(new("call", method, parameters, null), rpc, "signed_out", true);
+                if (!info.GetProperty("notification").GetBoolean() || code != 200 ||
+                    !JsonSerializer.SerializeToElement(result).GetProperty("dispatched").GetBoolean())
+                    throw new Exception($"Unexpected disconnected SDK response for {method}");
             }
             catch (AsyncJobFailedException) { }
+            catch (Exception error) { throw new Exception(method, error); }
         }
+        var favorites = (SteamKit2.WebUI.Internal.CFriendsList_SetFavorites_Request)Rpc.Decode(
+            typeof(SteamKit2.WebUI.Internal.CFriendsList_SetFavorites_Request),
+            JsonSerializer.SerializeToElement(new { favorites = new[] { new { accountid = 123 } } }));
+        if (favorites.favorites.Single().accountid != 123) throw new Exception("Nested write lost its target");
         foreach (var result in new[] { EResult.OK, EResult.AccessDenied })
         {
             var packet = new ClientMsgProtobuf<CPlayer_GetOwnedGames_Response>(EMsg.ServiceMethodResponse);
@@ -138,6 +151,23 @@ static class StateTests
         if (roster.List(EFriendRelationship.Friend).Item1 != 409) throw new Exception("Unsynced roster");
         List(false, (friend, EFriendRelationship.Friend), (pending, EFriendRelationship.RequestRecipient),
             (friend + 2, EFriendRelationship.RequestInitiator), (friend + 3, EFriendRelationship.Blocked));
+        var rpc = new Rpc(client, roster);
+        foreach (var (method, target) in new[] { ("Player.AddFriend", pending), ("Player.RemoveFriend", pending), ("Player.RemoveFriend", friend) })
+        {
+            var parameters = JsonSerializer.SerializeToElement(new { steamid = target.ToString() });
+            if ((await Rpc.Dispatch(new("call", method, parameters, null), rpc, "online", false)).Item1 != 403)
+                throw new Exception("Unscoped relationship change");
+        }
+        foreach (var (method, target) in new[] { ("Player.AddFriend", friend + 4), ("Player.RemoveFriend", friend + 2) })
+        {
+            var parameters = JsonSerializer.SerializeToElement(new { steamid = target.ToString() });
+            try
+            {
+                await Rpc.Dispatch(new("call", method, parameters, null), rpc, "online", false);
+                throw new Exception($"Expected SDK dispatch for {method}");
+            }
+            catch (AsyncJobFailedException) { }
+        }
         if (roster.List(EFriendRelationship.RequestRecipient).Item2 is not Profile[] requests ||
             requests.Length != 1 || requests[0].steamId != pending.ToString()) throw new Exception("Wrong invitations");
         Persona(EClientPersonaStateFlag.PlayerName, new() { player_name = "Example" });

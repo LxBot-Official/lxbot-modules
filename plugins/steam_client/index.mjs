@@ -27,7 +27,12 @@ export default {
       return { steamId, status };
     }
     async function rpc(action, args) {
-      return read('/rpc', await ctx.service.post(service, '/rpc', { action, ...args }));
+      const body = { action, ...args };
+      const response = await ctx.service.post(service, '/rpc', body);
+      if (action === 'call' && response.status === 403 &&
+          JSON.parse(response.body).error === 'owner_scope_required')
+        return read('/rpc/owner', await ctx.service.post(service, '/rpc/owner', body));
+      return read('/rpc', response);
     }
     ctx.set('steam', {
       async list(filter = '') {

@@ -308,7 +308,7 @@
       }
     },
     "plugins/steam_client": {
-      "version": "215b4bb9dd18dbb6def04bce42d6ff86b2cb74310afc64462f712e95082ba5eb",
+      "version": "47b1f3e66d5d4faf58db47905ef4197ed195dbe5287145310df7d1dbcc3d4213",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -317,13 +317,13 @@
       ],
       "release": {
         "source": "home",
-        "revision": "b6ca8de2249e15d3b22cf514365da27092b1930030b2b712845e83a8a505143e",
-        "version": "215b4bb9dd18dbb6def04bce42d6ff86b2cb74310afc64462f712e95082ba5eb"
+        "revision": "56d1e8d4a0d004106eb8c615e478f59aaa31815e40ed12e5226db4f18e66d343",
+        "version": "47b1f3e66d5d4faf58db47905ef4197ed195dbe5287145310df7d1dbcc3d4213"
       },
       "files": {
-        "index.mjs": "ffc0021a0edade8f4bbc84d53547f6447a2b6e57",
-        "plugin.json": "74bcd63e5fee11bcde691d657c83f810efd971a7",
-        "rpc.test.mjs": "b0b19ef1841943d6235e64390609bb2b89f215ce",
+        "index.mjs": "4382fd6ce0e32e3c6b0db6098e8f64042fa3fdac",
+        "plugin.json": "ef2e59bea35a2938cab615148210b6ca2a42cf09",
+        "rpc.test.mjs": "4db76dafeb33a41087c13392147fb48a5300feef",
         "test.mjs": "e285c9f9ac6985a90e0c8c9094dec23bc6e77773"
       }
     },
@@ -460,7 +460,7 @@
       }
     },
     "services/steam-client": {
-      "version": "6b14544b1f53e316394e08955d9c4e8854cd580bca2353c9fd6f6c63dea19c7e",
+      "version": "65acf31d2df23490299e4f660d4937ecde25719fa8a1ce1546eefbf2e2f1d269",
       "dependencies": [
         "Node.js 24",
         "bash",
@@ -477,21 +477,21 @@
       ],
       "release": {
         "source": "home",
-        "revision": "ac604a4e9f3fc968d9af39268e289df52b6a082eba85f4be819a9fec407ba9a6",
-        "version": "6b14544b1f53e316394e08955d9c4e8854cd580bca2353c9fd6f6c63dea19c7e"
+        "revision": "085f3810689e04c285d73729b02b4d4e383dd4c599f217548da6cf312bbf6855",
+        "version": "65acf31d2df23490299e4f660d4937ecde25719fa8a1ce1546eefbf2e2f1d269"
       },
       "files": {
         "Client.runtimeconfig.json": "f74ef4b645b81889b98f3b8117e1b270f5c0eaf6",
         "Connection.cs": "1c3b7d423a61d259e980312e5733157a74f40e7d",
         "Friends.cs": "4242999e5100b67925de0d058ce4a1e8e91f8ffc",
         "PrivateState.cs": "04fe7296f62836683980618cf25cd40a7f006d5c",
-        "Program.cs": "b9e6580200d353ad08b6f17c1ea11ba8edcc6d68",
-        "Rpc.cs": "342d05b0ca1c98ebfbe4a6b9c788dc31b11f0ba0",
-        "StateTests.cs": "65402721c4190cd25b5fed908a5090d9c872d303",
+        "Program.cs": "464cec862573e599ff0c5ac72e6d85c05df3279e",
+        "Rpc.cs": "9ee1cf655da75922910e41997c4e1f3f0f4dfc71",
+        "StateTests.cs": "57f4980efcd35583edece90e346e3ce8631d5791",
         "qr.cjs": "93db630aa0b002d883479a9f0270d0a97e463e37",
-        "service.json": "6502ba501732caff741673c1c9954c44e6432d26",
+        "service.json": "9ebd2df3cb63d8f0bd08dbdd72228f7de34fcb9c",
         "start.sh": "e57c636dcb4c7de41e30bce9d293196bf6875f17",
-        "test.mjs": "85c879ffcc312420efbe1ea8095022555674adcb"
+        "test.mjs": "8206e87cda166dcec97b35e3c3fad4dae7a35803"
       }
     },
     "skills/browser": {
@@ -605,18 +605,18 @@
       }
     },
     "skills/steamkit": {
-      "version": "5955b6625fbd0f34505e64caa25fa2c77f350c504071428bf20780ba8d5a3594",
+      "version": "2832a33e078651481d7a02a2b8a46cc7f1fa33ef2d3489f00c62b40500f8ab57",
       "dependencies": [
         "plugins/steam_client",
         "steam-client (private admission)"
       ],
       "release": {
         "source": "home",
-        "revision": "49ee2a351e54483f5aa9c82d92139c01b8ac02a03cd98d4f44b4da2662e71368",
-        "version": "5955b6625fbd0f34505e64caa25fa2c77f350c504071428bf20780ba8d5a3594"
+        "revision": "fe6b0b2a0b6854840ac444b2c89b5e801239668d9b43791bf4de48864e9dcfc4",
+        "version": "2832a33e078651481d7a02a2b8a46cc7f1fa33ef2d3489f00c62b40500f8ab57"
       },
       "files": {
-        "SKILL.md": "30a6bc9a23dab22a755c3a0697646bf8ca725afb"
+        "SKILL.md": "3dbe7c747db583cef243a4ee5bcfc5b3cb0d53cb"
       }
     },
     "skills/stickers": {

@@ -44,3 +44,33 @@ test('list, describe and call use the same RPC route on the shared service', asy
   harness.mockService('steam-client', () => ({ status: 404, body: '{"error":"unknown_method"}' }));
   await assert.rejects(steam.call('Player.Unknown'), /unknown_method/);
 });
+
+test('passes SDK writes through unchanged and only routes a pre-dispatch scope response to the owner endpoint', async context => {
+  const harness = await createTestContext();
+  context.after(() => harness.dispose());
+  await harness.load(plugin);
+  const steam = harness.ctx.get('steam');
+  const paths = [];
+  const parameters = { steamid: '76561197960265851' };
+  harness.mockService('steam-client', request => {
+    paths.push(request.path);
+    assert.deepEqual(JSON.parse(request.body), { action: 'call', method: 'Player.AddFriend', parameters });
+    return { status: 200, body: '{"invite_sent":true,"friend_relationship":4}' };
+  });
+  assert.equal((await steam.call('Player.AddFriend', parameters)).invite_sent, true);
+  const favorites = { favorites: [{ accountid: 123 }] };
+  harness.mockService('steam-client', request => {
+    paths.push(request.path);
+    assert.deepEqual(JSON.parse(request.body), { action: 'call', method: 'FriendsList.SetFavorites', parameters: favorites });
+    return request.path === '/rpc'
+      ? { status: 403, body: '{"error":"owner_scope_required"}' }
+      : { status: 200, body: '{}' };
+  });
+  await steam.call('FriendsList.SetFavorites', favorites);
+  harness.mockService('steam-client', request => {
+    paths.push(request.path);
+    return { status: 503, body: '{"error":"operation_incomplete"}' };
+  });
+  await assert.rejects(steam.call('Player.AddFriend', parameters), /operation_incomplete/);
+  assert.deepEqual(paths, ['/rpc', '/rpc', '/rpc/owner', '/rpc']);
+});

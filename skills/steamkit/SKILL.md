@@ -1,6 +1,6 @@
 ---
 name: steamkit
-description: 通过 SteamKit2 常驻连接查询账号、玩家、好友和游戏状态，处理入站申请。开发 Steam 插件或探索可用方法时使用。
+description: 通过 SteamKit2 常驻连接直接调用 SDK 读写方法和通知，涵盖主动加好友、好友邀请链接、游戏、资料、社区、聊天和创意工坊等。开发 Steam 插件或使用 services 操作 Steam 时使用。
 ---
 
 在 Cordis 插件中注入 `steam`，用 `await ctx.steam.list('Friends.')` 搜索方法、`await ctx.steam.describe('Friends.GetPlayer')` 查看参数和授权范围。执行前确认当前会话有权使用结果。SteamID64 和 gameId 用十进制字符串。查询失败不能当作空结果。
@@ -15,9 +15,9 @@ const profile = await ctx.steam.call('Friends.GetPlayer', { steamId })
 
 用 `services` 工具查询 `steam-client` 时，GET `/status` 取得当前账号和连接状态，GET `/friends` 查好友，POST `/player` 按 `steamId` 查玩家。请求的 `body` 是 JSON 字符串。
 
-## SDK 查询
+## SDK 透传
 
-`list` 支持按名称过滤，`describe` 给出 SDK 的请求字段，离线也可用。只有已在线的连接可以执行 SDK 查询。
+先通过 `list` 搜索目标，再用 `describe` 查看 SDK 请求字段、`path` 和 `access`。两者离线可用。读写都用 `call`，由服务根据当前 SDK 自动分发，无需为新方法编写包装或提交新服务。以当前目录为准，Steam 端仍会检查账号权限、地区和参数。
 
 ```json
 {"action":"request","name":"steam-client","request":{"method":"POST","path":"/rpc","body":"{\"action\":\"list\",\"filter\":\"Achievement\"}"}}
@@ -25,7 +25,7 @@ const profile = await ctx.steam.call('Friends.GetPlayer', { steamId })
 
 将请求体换成 `{"action":"describe","method":"Player.GetUserAchievements"}` 查看参数。实际请求使用 `{"action":"call","method":"Player.GetUserAchievements","parameters":{"steamid":"76561197960265851","appid":730}}` 的 JSON 字符串，示例 ID 需替换为实际目标。SteamID64 和其他 uint64 传十进制字符串。字段名区分大小写。枚举按列出的数字传入。
 
-插件通过 Cordis 注入 `steam`，直接调用同一服务。
+使用 `services` 时，`list` 和 `describe` 走 `/rpc`，`call` 使用描述里的 `path`。插件只需注入 `steam`，由客户端选择路径。账号私有操作在 Owner 私聊通过 `/rpc/owner` 执行，登录材料与会话密钥留在服务内。
 
 ```js
 const methods = await ctx.steam.list('Player')
@@ -35,5 +35,11 @@ const games = await ctx.steam.call('Player.GetOwnedGames', {
 })
 ```
 
-优先查看现有方法。`unknown_method` 表示当前 RPC 未开放该方法，`invalid_parameters` 需要对照参数定义，`not_online` 先核对连接状态。查询失败不能当作空结果。可按应用 ID 筛选大型游戏库。仅在授权会话使用结果，注意用户资料的可见范围。
+主动申请好友时，将对方的个人 SteamID64 字符串传给 `Player.AddFriend`。SDK 参数用小写 `steamid`。看 `result`、`invite_sent` 和 `friend_relationship`，已发出申请和已成为好友是两个状态。撤销发出的申请用 `Player.RemoveFriend`。指定处理入站申请、移除现有好友及 `FriendsList.GetFriendsList` 在 Owner 私聊执行。生成可分享的好友邀请可用 `UserAccount.CreateFriendInviteToken`，按需要给 `invite_limit` 和 `invite_duration`（秒）。
+
+```js
+const result = await ctx.steam.call('Player.AddFriend', { steamid: targetSteamId })
+```
+
+`notification: true` 的方法只返回 `{ dispatched: true }`，仅说明已交给 SDK。其他方法返回 Steam 的响应体。`unknown_method` 表示目录没有该方法，`invalid_parameters` 需对照字段，`not_online` 先核对连接。写入遇到超时、断线或 `session_changed` 时结果未知，先查询实际状态再决定是否重试。
 

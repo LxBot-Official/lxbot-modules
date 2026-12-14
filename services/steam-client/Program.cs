@@ -116,7 +116,7 @@ async Task Run(CancellationToken stop)
                         lock (gate)
                         {
                             friends = roster;
-                            rpc = new Rpc(client.GetHandler<SteamUnifiedMessages>()!);
+                            rpc = new Rpc(client, roster);
                             status = "online";
                         }
                         attempt = 0;
@@ -231,7 +231,7 @@ async Task<(int, object)> Handle(HttpListenerRequest request)
     switch (request.HttpMethod, request.RawUrl)
     {
         case ("GET", "/health"): return (200, new { ok = true });
-        case ("POST", "/rpc"):
+        case ("POST", "/rpc" or "/rpc/owner"):
         {
             var message = await JsonSerializer.DeserializeAsync<RpcRequest>(request.InputStream, cancellationToken: shutdown.Token);
             Rpc? connection;
@@ -239,7 +239,7 @@ async Task<(int, object)> Handle(HttpListenerRequest request)
             lock (gate)
             {
                 connection = rpc;
-                call = Rpc.Dispatch(message, connection, status);
+                call = Rpc.Dispatch(message, connection, status, request.RawUrl == "/rpc/owner");
             }
             var result = await call.WaitAsync(TimeSpan.FromSeconds(10), shutdown.Token);
             lock (gate)
