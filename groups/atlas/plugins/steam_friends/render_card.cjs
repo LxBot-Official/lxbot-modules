@@ -275,11 +275,13 @@ const VALUE_CSS = `
   .player .info { overflow-wrap:anywhere; font-size:21px; font-weight:700 }
   .subname { color:var(--muted); font-size:15px; font-weight:400; margin-top:2px }
   .binding { flex:none; font-size:15px; color:#b9e6ff; border-radius:4px; background:#62b9ff16; border:1px solid #8cd6ff40; padding:4px 9px }
-  .totals { display:grid; grid-template-columns:1fr 1fr; padding:15px 0 12px; background:linear-gradient(110deg,#1c4564,#15344d 45%,#1e3c42) }
-  .total { min-width:0; padding-inline:var(--edge); color:#cce6f7; font-size:17px; font-weight:500 }
+  .totals { display:grid; grid-template-columns:repeat(3,1fr); padding:16px 0; background:linear-gradient(110deg,#1c4564,#15344d 45%,#1e3c42) }
+  .total { min-width:0; text-align:center; padding-inline:8px; color:#cce6f7; font-size:17px; font-weight:500 }
   .total + .total { border-left:1px solid #92cce84a; color:#d0eac0 }
   .amount { font-weight:700; color:#fff; margin-top:5px; line-height:1.45; letter-spacing:-.7px; overflow-wrap:anywhere }
   .total + .total .amount,.sale { color:var(--lime) }
+  .total:last-child { color:#ffebc6 }
+  .total:last-child .amount { color:#ffdc89 }
   .amount small { font-size:.72em }
   .figures { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; align-items:baseline; font-size:17px; padding:12px var(--edge) 11px; background:#0e1d2e8c }
   .figures b { font-size:21px; color:var(--blue) }
@@ -287,6 +289,8 @@ const VALUE_CSS = `
   .parts span::before { content:''; display:inline-block; margin-right:7px; width:8px; height:8px; vertical-align:2px; background:var(--blue); border-radius:50% }
   .parts span:nth-child(2)::before { background:var(--lime) }
   .parts span:nth-child(3)::before { background:#8398af }
+  .parts span:last-child { margin-left:auto }
+  .parts span:last-child::before { background:#ffdc89 }
   .note { padding:8px var(--edge); background:#613f1d40; color:#f7ca8b; font-size:15px }
   section { background:#13263945 }
   h2 { display:flex; align-items:center; gap:9px; border-block:1px solid #a4d9ff26; padding:10px var(--edge); color:#eff8ff; font-size:20px; background:linear-gradient(105deg,#234969,#17334f) }
@@ -300,7 +304,7 @@ const VALUE_CSS = `
   .thumb { position:relative; display:grid; place-items:center; color:#7db5db; width:120px; height:45px; border-radius:4px; background:linear-gradient(125deg,#244760,#1e344a); box-shadow:0 2px 5px #05121f80 }
   .thumb .icon { width:26px; height:26px }
   .thumb img { position:absolute; width:100%; height:100%; inset:0; border-radius:inherit; object-fit:cover }
-  .title { font-size:18px; color:#f1f7ff; font-weight:700; overflow-wrap:anywhere; line-height:1.35 }
+  .title { text-wrap:balance; font-size:18px; color:#f1f7ff; font-weight:700; overflow-wrap:anywhere; line-height:1.35 }
   .detail { margin-top:3px; display:flex; flex-wrap:wrap; align-items:center; gap:7px; font-size:15px; color:#b2c8df }
   .discount { font-size:14px; background:#446224; border-radius:3px; color:#ceff98; padding:0 5px; font-weight:700 }
   .reading { text-align:right; font-size:18px; font-weight:700; max-width:180px; overflow-wrap:anywhere }
@@ -319,9 +323,23 @@ function money(cents) {
   return '¥' + (cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function total(label, cents) {
+function discountPercent(price) {
+  if (!price || price.final >= price.initial) return 0;
+  return Math.min(price.final ? 99 : 100, Math.round((price.initial - price.final) / price.initial * 100));
+}
+
+function formatPrice({ name, id, price }) {
+  const app = id ? `AppID ${id}` : '';
+  const title = [name, app].filter(Boolean).join(' · ');
+  const cut = discountPercent(price);
+  const sale = !price.initial ? '免费' : cut ? `−${cut}%` : '无折扣';
+  return [title, `Steam 国区原价 ${money(price.initial)} · 现价 ${money(price.final)}（${sale}）`,
+    `Steam 史低 ${money(price.steamLow)} · 全平台史低 ${money(price.allLow)}`,
+    '国区数据来自 IsThereAnyDeal 和 Steam，缓存 24 小时。'].join('\n');
+}
+
+function total(label, cents, size) {
   const amount = money(cents);
-  const size = Math.min(36, Math.floor(375 / amount.length));
   return `<div class="total">${label}<div class="amount" style="font-size:${size}px">${amount.replace(/(\.\d\d)$/, '<small>$1</small>')}</div></div>`;
 }
 
@@ -333,7 +351,7 @@ function valueRanking(rows, playing, text) {
     const price = g.price;
     const original = g.free || price?.initial === 0 ? '免费' : price ? money(price.initial) : '未定价';
     const sale = price && price.final < price.initial;
-    const discount = sale ? Math.min(price.final ? 99 : 100, Math.round((price.initial - price.final) / price.initial * 100)) : 0;
+    const discount = discountPercent(price);
     const tag = discount ? `<span class="discount">−${discount}%</span>` : '';
     const detail = playing ? `<div class="track"><div style="width:${(g.minutes / rows[0].minutes * 100).toFixed(2)}%"></div></div>`
       : `<div class="detail">${escapeHtml(g.duration)}${tag}</div>`;
@@ -360,19 +378,22 @@ function buildValueCardHtml(report) {
   const name = steamName || groupName || `好友码 ${friendCode}`;
   const secondary = accountLabel ? (steamName && groupName && steamName !== groupName ? `群昵称 · ${groupName}` : '')
     : steamName ? `好友码 ${friendCode}` : '';
+  const digits = Math.max(...[report.initial, report.final, report.steamLow].map(cents => money(cents).length));
+  const size = Math.min(32, Math.floor(308 / digits));
   const binding = accountLabel ? `已绑定 · ${accountLabel}` : '按号码查询';
   const body = `<header><div class="mast"><div class="brand">${LOGO}STEAM</div><h1>游戏库估价</h1>
       <time>${escapeHtml(formatBeijingTime(nowMs))}</time></div></header>
     <div class="row player">${avatar(report)}<div class="info"><bdi>${text(name)}</bdi>
       ${secondary ? `<div class="subname"><bdi>${text(secondary)}</bdi></div>` : ''}</div>
       <span class="binding">${escapeHtml(binding)}</span></div>
-    <div class="totals">${total('国区原价合计', report.initial)}${total('当前折后合计', report.final)}</div>
+    <div class="totals">${total('国区原价合计', report.initial, size)}${total('折后现价合计', report.final, size)}${total('Steam 史低合计', report.steamLow, size)}</div>
     <div class="figures"><span>共 <b>${report.total}</b> 款游戏</span><span>累计游玩 <b>${escapeHtml(report.duration)}</b></span>
-      <div class="parts"><span>付费 ${report.paid}</span><span>免费 ${report.free}</span><span>未定价 ${report.unpriced}</span></div></div>
+      <div class="parts"><span>已计价 ${report.paid} 款</span><span>免费 ${report.free}</span><span>未定价 ${report.unpriced}</span><span>查到史低 ${report.lowCount} 款</span></div></div>
     ${notices.map(note => `<div class="note">${escapeHtml(note)}</div>`).join('')}
     ${valueRanking(report.expensive, false, text)}${valueRanking(report.longest, true, text)}
-    <footer>按 Steam 国区商店本体标价估算，价格缓存 24 小时。<br>
-      仅统计可见游戏，隐藏游戏、未公开 DLC 和停售等无标价项目不计价。${shortened ? '<br>过长名称已用省略号标示。' : ''}</footer>`;
+    <footer>按 Steam 国区商店本体标价估算，史低为各款已知历史最低价之和。<br>
+      隐藏游戏、未公开 DLC 和停售等无标价项目不计价。<br>
+      数据来自 IsThereAnyDeal 和 Steam，价格缓存 24 小时。${shortened ? '<br>过长名称已用省略号标示。' : ''}</footer>`;
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
     <style>${CSS}\n${VALUE_CSS}\n${fontCss(body.replace(/<[^>]*>/g, ''))}</style></head><body>
     <main id="steam-card">${body}</main></body></html>`;
@@ -635,6 +656,7 @@ async function renderNotifyCard(data, options = {}) {
 module.exports = {
   MAX_RENDER_FILES,
   VALUE_CARD_WIDTH,
+  formatPrice,
   buildValueCardHtml,
   renderValueCard,
   STATUS_CARD_WIDTH,

@@ -74,6 +74,8 @@ const {
 } = require("./image_cache.cjs");
 const {
   STATUS_CARD_WIDTH,
+  VALUE_CARD_WIDTH,
+  buildValueCardHtml,
   NOTIFY_CARD_WIDTH,
   buildStatusCardHtml,
   buildNotifyCardHtml,
@@ -2602,8 +2604,10 @@ test("localized lookup checks IDs, prioritizes Steam, caches hits and misses and
   assert.equal(calls.length, 9);
   for (const url of calls) assert.match(url, /^https:\/\/store\.steampowered\.com\/api\/appdetails\?appids=\d+&l=schinese&cc=cn&filters=basic$/);
   const names = map => Object.fromEntries([...map].map(([id, game]) => [id, game.name]));
-  assert.deepEqual(names(a), { 730: "商店中文优先", 367520: "空洞骑士" });
-  assert.deepEqual(names(b), { 730: "商店中文优先", 6: "原样保留：A & B" });
+  assert.deepEqual(names(a), { 730: "商店中文优先", 367520: "空洞骑士", 1: undefined });
+  assert.equal(resolve.cachedName("1"), "No translation");
+  assert.deepEqual(names(b), { 730: "商店中文优先", 6: "原样保留：A & B", 1: undefined, 5: undefined });
+  assert.equal(resolve.cachedName("5"), "漢字とかな");
   assert.equal(displayName(a, "1", "Original A"), "Original A");
   assert.equal(displayName(b, "1", "Original B"), "Original B");
   await resolve([1, 2, 3, 4, 5, 6, 7, 730, 367520]);
@@ -3203,10 +3207,10 @@ test("SteamKit2 names require the same complete CGameID, including 64-bit shortc
         player(ids[3], {gameid: shortcut,gameextrainfo:"Shortcut"}),
         player(ids[5], {communityvisibilitystate:1,gameid:"2835570",gameextrainfo:"Hidden"}),
         player(ids[7], {gameid:"11",gameextrainfo:"\n"})]);
-    } }), {}, createTitleResolver({fetchStore:storeFixture}).cachedName);
+    } }), {fetchStore: async () => "{}"});
   const values = await read(ids);
   assert.deepEqual(requests, [[ids[0], ids[1], ids[2], ids[3], ids[7]]]);
-  assert.deepEqual(ids.map(id=>values.get(id).gameName), ["Web Name", "AppID 42", "AppID 570", "Shortcut", "Title", "恶魔轮盘", "Exact", "AppID 11"]);
+  assert.deepEqual(ids.map(id=>values.get(id).gameName), ["Web Name", "一款 Steam 游戏", "一款 Steam 游戏", "Shortcut", "Title", "恶魔轮盘", "Exact", "一款 Steam 游戏"]);
   assert.ok([...values.values()].every(p => p.source === "steamkit2" && p.status === "in-game"));
   const custom=values.get(ids[3]);
   assert.equal(custom.gameId, shortcut);assert.equal(custom.appId,null);assert.equal(custom.gameImageUrl,null);
@@ -3238,8 +3242,8 @@ test("SteamKit2 syncing, errors, stalls, duplicates, partial rows and absent inj
     assert.equal((await read([user1],AbortSignal.abort())).get(user1).error,"timeout");
     assert.equal(late,0);assert.equal(requests.length,0);
     ctx.steam={ call:()=>[live(user1,{ game:liveGame("570",null) })] };
-    const names = createPresenceReader(ctx,createSummaryReader({fetchSummaries:()=>new Promise(()=>{})}),{nameTimeoutMs:30});
-    assert.equal((await names([user1])).get(user1).gameName,"AppID 570");
+    const names = createPresenceReader(ctx,createSummaryReader({fetchSummaries:()=>new Promise(()=>{})}),{nameTimeoutMs:30,fetchStore:async()=>"{}"});
+    assert.equal((await names([user1])).get(user1).gameName,"一款 Steam 游戏");
   } finally {clearTimeout(keep);}
 });
 
@@ -3457,4 +3461,864 @@ test("SteamKit2 detail/list and image or text status delivery recheck a binding 
     assert.match(messages[0].text,/绑定信息已更新/);
     assert.doesNotMatch(JSON.stringify(messages),/SECRET|UNBOUND|s\.team|\.png/);
   }
+});
+
+const testLocalization = (appid = 5105090) => ({ appid, token_lists: [
+  { language: "schinese", tokens: [
+    { name: "#Play", value: "{#Mode_%mode%} · %Title% · %steam_player_group_size% 人" },
+    { name: "#Mode_1", value: "正在播放" },
+    { name: "#Loop", value: "{#Loop}" },
+    { name: "#Bad", value: "%connect% %steam_player_group%" },
+    { name: "#English", value: "%scene%" },
+  ] },
+  { language: "english", tokens: [
+    { name: "#PLAY", value: "English" }, { name: "#Lobby", value: "In lobby" },
+  ] },
+] });
+const samplePresence = { steam_display: "#PLAY", mode: "1", title: "Sea <A>", steam_player_group_size: "2",
+  status: "备用状态", steam_player_group: "PRIVATE-TEAM", connect: "PRIVATE-JOIN" };
+
+test("SteamKit2 blank name uses verified untranslated store data with or without gameId and old RP field", async () => {
+  let lookups = 0, web = 0;
+  const read = createPresenceReader({ steam: { call: async method => {
+    assert.equal(method, "Friends.List");
+    return [live(user1, { game: liveGame("5105090", null) }),
+      live(user2, { game: { appId: 5105090, name: null }, richPresence: null })];
+  } } }, async () => { web++; return new Map(); }, { fetchStore: async url => {
+    lookups++;
+    assert.equal(new URL(url).searchParams.get("appids"), "5105090");
+    return storeReply(5105090, "ECHO");
+  } });
+  for (const profiles of [await read([user1, user2]), await read([user2])]) {
+    for (const row of profiles.values()) {
+      assert.equal(row.gameName, "ECHO");
+      assert.equal(row.richText, undefined);
+      assert.equal(row.gameId, "5105090");
+    }
+  }
+  assert.equal(lookups, 1);
+  assert.equal(web, 0);
+  const lookup = createTitleResolver({fetchStore: async () => storeReply(5105090, "ECHO")});
+  const info = await lookup([5105090]);
+  assert.equal(displayName(info, "5105090", "AppID 5105090"), "ECHO");
+  assert.equal(displayName(info, "5105090", "Existing title"), "Existing title");
+  assert.equal(displayName(new Map(), "5105090", "AppID 5105090"), "一款 Steam 游戏");
+});
+
+test("Rich Presence uses per-app tables, nested localization, plain status and scoped ephemeral values", async () => {
+  const ids = sampleList(9).map(row => row.steamId64);
+  let requests = 0, time = 0;
+  const data = [samplePresence, { ...samplePresence, title: "Day" }, { steam_display: "#English", scene: "#Lobby" },
+    { ...samplePresence, mode: undefined }, { ...samplePresence, steam_display: "#Loop" },
+    { ...samplePresence, steam_display: "#Bad" }, {status:"Hello\nworld"}, {steam_display:"#Missing"}, null];
+  const read = createPresenceReader({ steam: { call(method, params) {
+    if (method === "Friends.List") return [...ids.map((id, i) => live(id, { game: liveGame("5105090", "ECHO"), richPresence: data[i] })),
+      live(user1, { game: liveGame("999"), richPresence: { ...samplePresence, status: "UNBOUND" } })];
+    requests++;
+    assert.equal(method, "Community.GetAppRichPresenceLocalization");
+    assert.deepEqual(params, { appid:5105090, language:"schinese" });
+    return testLocalization();
+  } } }, async () => new Map(), { now: () => time });
+  const results = await read(ids);
+  assert.deepEqual(ids.map(id => results.get(id).richText), ["正在播放 · Sea <A> · 2 人", "正在播放 · Day · 2 人", "In lobby",
+    "备用状态", "备用状态", "备用状态", "Hello world", undefined, undefined]);
+  assert.doesNotMatch(JSON.stringify([...results]), /PRIVATE|UNBOUND|richPresence|#Loop/);
+  data[0] = { ...samplePresence, title: "New song" };
+  assert.equal((await read(ids)).get(ids[0]).richText, "正在播放 · New song · 2 人");
+  assert.equal(requests, 1);
+  time += 7 * 3600_000;
+  await read(ids);
+  assert.equal(requests, 2);
+});
+
+test("stalled, denied, mismatched or malformed localization never leaks KV or invents status when offline", async () => {
+  for (const lookup of [() => { throw Error("not_online"); }, () => testLocalization(42),
+      () => new Promise(() => {}), () => ({ appid: 5105090, token_lists: [{}] })]) {
+    let calls = 0;
+    const read = createPresenceReader({ steam: { call(method) {
+      if (method === "Friends.List") return [live(user1, {game: liveGame("5105090", "ECHO"), richPresence: samplePresence}),
+        live(user2, {presence: "Offline", game: liveGame("100"), richPresence: samplePresence})];
+      calls++;
+      return lookup();
+    } } }, async () => new Map(), { localizationTimeoutMs: 30 });
+    for (let n = 0; n < 2; n++) {
+      const profiles = await read([user1,user2]);
+      assert.equal(profiles.get(user1).richText, "备用状态");
+      assert.equal(profiles.get(user2).richText, undefined);
+      assert.doesNotMatch(JSON.stringify([...profiles]), /PRIVATE|richPresence|#PLAY/);
+    }
+    assert.equal(calls,1);
+  }
+});
+
+test("/steam 状态 renders verified ECHO and escaped localized Rich Presence, with the same fallback text", async t => {
+  const paths = makeTmpPaths(t), harness = await createTestContext(), rows = sampleList(1), cards = [];
+  t.after(() => harness.dispose());
+  writeList(paths, rows);
+  let storeCalls = 0, localizations = 0;
+  await harness.load(steamProvider({ call(method) {
+    if (method === "Friends.List") return [live(rows[0].steamId64, { game: liveGame("5105090",null), richPresence: samplePresence })];
+    localizations++;
+    return testLocalization();
+  } }));
+  await harness.load(plugin, { ...paths, fetchSummaries: async () => summariesResponse([]),
+    fetchStore: async () => { storeCalls++; return storeReply(5105090, "ECHO"); }, fetchImageBuffer: async () => TINY_PNG,
+    renderStatusCard: async data => { cards.push(data); return cards.length === 1 ? { png:TINY_PNG } : null; } });
+  assert.equal((await harness.command("/steam 状态")).messages[0].elements[0].type, "image");
+  const text = (await harness.command("/steam 状态")).messages[0].text;
+  const html = buildStatusCardHtml(cards[0]);
+  assert.match(html, /ECHO.*正在播放 · Sea &lt;A&gt; · 2 人/);
+  assert.match(text, /正在玩 ECHO · 正在播放 · Sea <A> · 2 人/);
+  assert.doesNotMatch(text + html, /PRIVATE|AppID|#PLAY|备用状态/);
+  assert.equal(storeCalls, 1);
+  assert.equal(localizations, 1);
+});
+
+test("wake adds Rich Presence only to start and switch, never stores it or repeats alerts on a detail change", async t => {
+  let active = liveGame("5105090", null), richPresence = samplePresence;
+  const cards = [];
+  const steam = { call(method) {
+    if (method === "Friends.List") return [live(user1, { game: active, richPresence })];
+    return testLocalization();
+  } };
+  const h = await pollingHarness(t, { steam, config: {
+    ...tickConfig(async () => summariesResponse([])),
+    fetchStore: async url => url.includes("appids=5105090") ? storeReply(5105090, "ECHO") : storeFixture(url),
+    renderNotifyCard: async data => { cards.push(data); throw Error("text fallback"); },
+  } });
+  await h.wake();
+  const started = h.state().snapshots.u1.gameStartedAt;
+  assert.match(h.sent[0][0].attrs.content, /开始玩 ECHO 了 · 正在播放 · Sea <A> · 2 人/);
+  assert.match(buildNotifyCardHtml(cards[0]), /ECHO.*正在播放 · Sea &lt;A&gt; · 2 人/);
+  richPresence = { status: "正在准备" };
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, started);
+  active = liveGame("730","Counter-Strike 2");
+  h.tick(TICK); await h.wake();
+  assert.match(h.sent[1][0].attrs.content, /ECHO 后，开始玩 反恐精英2 了 · 正在准备/);
+  assert.match(buildNotifyCardHtml(cards[1]), /正在准备/);
+  active = null;
+  h.tick(TICK); await h.wake(); h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 3);
+  assert.doesNotMatch(h.sent[2][0].attrs.content + buildNotifyCardHtml(cards[2]), /正在准备|正在播放/);
+  assert.doesNotMatch(JSON.stringify(h.state()), /PRIVATE|richText|richPresence|正在准备|正在播放|Sea <A>/);
+});
+
+
+test("ECHO localized, track and custom templates preserve literal song text and progress fields", async () => {
+  const ids = sampleList(4).map(x => x.steamId64);
+  const data = [
+    { steam_display: "#Status_Localized", echo_zh_cn: "正在听一首歌", echo_en: "Listening" },
+    { steam_display: "#Status_PlayingTrackDetails", title: "#1 %artist%", artist: "Artist", details: "2:09 / 4:39" },
+    { steam_display: "#Status_Custom", status: "自定义文本" },
+    { steam_display: "#Clock", "clock:now": "2:09" },
+  ];
+  const read = createPresenceReader({ steam: { call(method) {
+    if (method === "Friends.List") return ids.map((id, i) => live(id, {game: liveGame("5105090", "ECHO"), richPresence: data[i]}));
+    return { appid: 5105090, token_lists: [
+      { language: "schinese", tokens: [
+        { name: "#Status_Localized", value: "%echo_zh_cn%" },
+        { name: "#Status_PlayingTrackDetails", value: "正在听 %title% · %artist% · %details%" },
+        { name: "#Status_Custom", value: "%status%" },
+        { name: "#Clock", value: "%clock:now%" },
+      ] },
+      { language: "english", tokens: [{ name: "#Status_Localized", value: "%echo_en%" }] },
+    ] };
+  } } }, async () => new Map());
+  const result = await read(ids);
+  assert.deepEqual(ids.map(id => result.get(id).richText), ["正在听一首歌", "正在听 #1 %artist% · Artist · 2:09 / 4:39", "自定义文本", "2:09"]);
+});
+
+// Multi-account and valuation fixtures never use a live member, library or service.
+const alice = { userId: "alice", username: "阿甲" };
+const bob = { userId: "bob", username: "阿乙" };
+const sid = code => String(STEAM_ID64_BASE + BigInt(code));
+async function accountHarness(t, config = {}, service) {
+  const paths = makeTmpPaths(t);
+  const harness = await createTestContext({ services: { "steam-client": service } });
+  t.after(() => harness.dispose());
+  const reports = [];
+  await harness.load(steamPlugin, { ...paths, fetchImageBuffer: async () => TINY_PNG,
+    fetchItad: async () => ({ ok: false, status: 503 }), fetchSearch: async () => '{}',
+    fetchStoreItems: async () => '{}', renderValueCard: async data => { reports.push(data); return { png: TINY_PNG }; },
+    fetchStore: storeFixture, priceDelayMs: 0, ...config });
+  const command = async (input, session = alice) => (await harness.command(`/steam ${input}`, session)).messages[0];
+  const value = async (...args) => {
+    const response = await command(...args);
+    assert.deepEqual(response.elements.map(e => e.type), ['image']);
+    assert.equal(reports.length, 1);
+    return reports.pop();
+  };
+  return { harness, paths, command, value, text: async (...args) => (await command(...args)).text,
+    records: () => JSON.parse(fs.readFileSync(paths.dataPath, "utf8")), cache: path.join(paths.dir, "price-cache.json") };
+}
+
+test("legacy bindings survive independent multi-alt add, exact update, de-duplication, and removal", async t => {
+  const { text, records, paths } = await accountHarness(t);
+  const original = [alice, bob].map(({ userId, username }, i) => ({ userId, displayName: username,
+    steamId64: sid(100 + i), friendCode: String(100 + i), note: `旧备注${i}`, updatedAt: "2026-01-01T00:00:00Z" }));
+  writeList(paths, original);
+  const legacy = records();
+  assert.doesNotMatch(await text("列表"), /主号|小号/);
+  assert.match(await text("绑定小号 200 旧小号"), /已绑定.*\n群友：【小号】阿甲/);
+  assert.match(await text(`bindalt ${sid(200)} 新小号`), /已更新.*\n群友：【小号】阿甲/);
+  assert.match(await text("alt 201 另一个"), /【小号2】/);
+  assert.match(await text("alt 100"), /已是你的主号/);
+  assert.match(await text("bind 200"), /已是你的小号/);
+  assert.match(await text("alt 202 "+"字".repeat(41)), /最多 40/);
+  assert.match(await text("解绑小号"), /多个小号.*\n.*200.*201/);
+  assert.match(await text("unbindalt 203"), /未更改绑定/);
+  assert.match(await text("unbindalt invalid"), /解绑小号/);
+  assert.match(await text("解绑小号 200", bob), /还没有绑定小号/);
+  assert.deepEqual(records().records, legacy.records);
+  assert.deepEqual(records().alts.alice.map(r => [r.friendCode, r.note]), [["200", "新小号"], ["201", "另一个"]]);
+  const list = await text("列表");
+  assert.match(list, /共 4 个账号/);
+  assert.match(list, /【主号】阿甲/);
+  assert.match(list, /【小号1】阿甲.*新小号/);
+  assert.match(list, /【小号2】阿甲.*另一个/);
+  assert.doesNotMatch(list, /【主号】阿乙/);
+  const mention = await text("查 @阿甲", { ...bob, mentions: [{ userId: "alice" }] });
+  assert.match(mention, /共 3 条/);
+  assert.match(mention, /好友码：100[\s\S]*好友码：200[\s\S]*好友码：201/);
+  assert.match(await text("查", { ...bob, replyTo: { senderUserId: "alice" } }), /【小号2】/);
+  assert.match(await text("查 新小号"), /【小号1】阿甲/);
+  assert.match(await text(`unbindalt ${sid(201)}`), /已解绑.*201/);
+  assert.equal(records().alts.alice.length, 1);
+  assert.match(await text("解绑小号"), /已解绑.*200/);
+  assert.deepEqual(records(), legacy);
+  assert.doesNotMatch(await text("list"), /主号|小号/);
+  const help = await text("help");
+  assert.equal(help, await text("帮助"));
+  assert.ok(help.length <= 500);
+  for (const usage of ["绑定小号", "解绑小号", "估价", "bindalt", "alt", "unbindalt", "value", "worth"]) assert.ok(help.includes(usage));
+});
+
+test("alt-only registration, primary replacement and primary removal never promote or delete alts", async t => {
+  const { text, records } = await accountHarness(t);
+  await text("alt 88");
+  assert.match(await text("列表"), /【小号】阿甲/);
+  assert.match(await text("估价"), /还没有绑定主号/);
+  assert.match(await text("绑定 11"), /【主号】阿甲/);
+  assert.match(await text("bind 12"), /已更新/);
+  assert.equal(records().records.alice.friendCode, "12");
+  assert.equal(records().alts.alice[0].friendCode, "88");
+  assert.match(await text("解绑"), /已解绑.*主号/);
+  assert.equal(records().records.alice, undefined);
+  assert.match(await text("查 88"), /【小号】阿甲/);
+  assert.match(await text("解绑"), /还没有绑定主号/);
+  await text("unbindalt");
+  assert.match(await text("列表"), /还没有人登记/);
+});
+
+test("SDK verifies new alts, renders both accounts in filtered cards and preserves labels in fallback text", async t => {
+  let card, fail = false;
+  const { text, command, records } = await accountHarness(t, {
+    fetchSummaries: async url => summariesResponse(batchIds(url).filter(id => id !== sid(33)).map(id => player(id))),
+    renderStatusCard: async payload => {
+      card = payload;
+      if (fail) throw new Error("offline");
+      return { png: TINY_PNG };
+    },
+  });
+  await text("bind 11");
+  await text("绑定小号 22 分号");
+  await text("bind 44", bob);
+  assert.match(await text("alt 33 失败"), /未更改绑定/);
+  assert.equal(records().alts.alice.length, 1);
+  const filter = { ...bob, mentions: [{ userId: "alice" }] };
+  assert.equal((await command("状态 @阿甲", filter)).elements[0].type, "image");
+  assert.deepEqual(card.items.map(item => item.groupName).sort(), ["【主号】阿甲", "【小号】阿甲"].sort());
+  const html = buildStatusCardHtml(card);
+  assert.match(html, /【主号】阿甲/);
+  assert.match(html, /【小号】阿甲/);
+  assert.match(html, /共 2 个账号/);
+  assert.doesNotMatch(html, /阿乙/);
+  fail = true;
+  const fallback = await text("status @阿甲", filter);
+  assert.match(fallback, /共 2 个账号/);
+  assert.match(fallback, /【主号】阿甲/);
+  assert.match(fallback, /【小号】阿甲/);
+  assert.match(await text("状态 分号"), /【小号】阿甲/);
+  assert.match(await text("播报"), /已绑定 3 个账号/);
+});
+
+test("poll uses separate main/alt baselines and timers, labels starts, switches and stops in image and text", async t => {
+  const games = new Map(), cards = [];
+  let fail = false;
+  const h = await pollingHarness(t, { config: {
+    fetchProfile: async id => ({ steamId64: id, status: games.has(id) ? "in-game" : "online", gameName: games.get(id) }),
+    renderNotifyCard: async payload => {
+      cards.push(payload);
+      if (fail) throw new Error("offline");
+      return { png: TINY_PNG };
+    },
+  } });
+  await h.cmd(`绑定小号 ${user2}`);
+  await h.wake();
+  assert.equal(h.last().total, 2);
+  assert.equal(h.sent.length, 0);
+  assert.equal(Object.keys(h.state().snapshots).length, 2);
+  games.set(user1, "A"); games.set(user2, "B");
+  h.tick(); await h.wake();
+  assert.equal(h.sent[0][0].type, "image");
+  assert.deepEqual(cards[0].events.map(e => [e.kind, e.groupName, e.gameName]), [
+    ["start", "【主号】TestMember1", "A"], ["start", "【小号】TestMember1", "B"],
+  ]);
+  assert.match(buildNotifyCardHtml(cards[0]), /【主号】TestMember1[\s\S]*【小号】TestMember1/);
+  const mainStart = h.state().snapshots.u1.gameStartedAt;
+  fail = true;
+  h.tick(); await h.cmd(`bindalt ${user2} 更新备注`);
+  games.set(user2, "C"); await h.wake();
+  assert.match(h.sent[1][0].attrs.content, /【小号】.*玩了 3 分钟 B 后，开始玩 C/);
+  assert.doesNotMatch(h.sent[1][0].attrs.content, /主号/);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, mainStart);
+  games.delete(user2); games.set(user1, "D");
+  h.tick(); await h.wake();
+  assert.match(h.sent[2][0].attrs.content, /【主号】.*玩了 6 分钟 A 后，开始玩 D/);
+  assert.match(h.sent[2][0].attrs.content, /【小号】.*不玩 C 了/);
+  const primary = h.state().snapshots.u1;
+  await h.cmd("解绑小号");
+  assert.deepEqual(h.state().snapshots, { u1: primary });
+  h.tick(); await h.wake();
+  assert.equal(h.last().total, 1);
+  assert.equal(h.sent.length, 3);
+});
+
+test("alt removal mid-render discards stale card and keeps the primary transition without stale labels", async t => {
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const h = await pollingHarness(t, { config: {
+    renderNotifyCard: async () => { started.resolve(); await finish.promise; return { png: TINY_PNG }; },
+  } });
+  h.status = "online"; h.game = null;
+  await h.cmd(`alt ${user2}`); await h.wake();
+  h.tick(); h.status = "in-game"; h.game = "Visible";
+  const pending = h.wake(); await started.promise;
+  await h.cmd("unbindalt"); finish.resolve(); await pending;
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent[0][0].type, "text");
+  assert.match(h.sent[0][0].attrs.content, /TestMember1.*Visible/);
+  assert.doesNotMatch(h.sent[0][0].attrs.content, /主号|小号/);
+  assert.deepEqual(Object.keys(h.state().snapshots), ["u1"]);
+});
+
+function libraryReply(games) {
+  return { status: 200, body: JSON.stringify({ game_count: games.length, games }) };
+}
+const owned = (appid, playtime_forever = 0) => ({ appid, playtime_forever, name: `游戏${appid}` });
+const offer = (initial, final = initial, currency = "CNY") => ({ success: true, data: { price_overview: { currency, initial, final } } });
+const storeIds = url => new URL(url).searchParams.get("appids").split(",");
+const flatPrices = url => JSON.stringify(Object.fromEntries(storeIds(url).map(id => [id, offer(100)])));
+
+test("估价/value/worth route exact SteamID64 strings to Player.GetOwnedGames for self, alt, mention and numeric IDs", async t => {
+  const calls = [];
+  const { text, value } = await accountHarness(t, { fetchPrices: flatPrices }, async req => {
+    calls.push(req);
+    return libraryReply([owned(11, 80)]);
+  });
+  assert.match(await text("估价"), /还没有绑定主号/);
+  assert.match(await text("worth alt"), /还没有绑定小号/);
+  assert.match(await text("估价 abc"), /请使用/);
+  const mention = { ...alice, mentions: [{ userId: "robot", self: true }, { userId: "bob" }] };
+  assert.match(await text("估价 @阿乙", mention), /还没有绑定主号/);
+  assert.equal(calls.length, 0);
+  await text("bind 111"); await text("alt 222"); await text("绑定 333", bob);
+  for (const cmd of ["估价", "value", "WORTH", "估价 小号", "value ALT"]) {
+    const card = await value(cmd);
+    assert.equal(card.accountLabel, /小号|ALT/.test(cmd) ? "小号" : "主号");
+    assert.equal(card.groupName, "阿甲");
+    assert.match(buildValueCardHtml(card), /已绑定 · [主小]号/);
+  }
+  assert.equal((await value("估价 @阿乙", mention)).groupName, "阿乙");
+  assert.match(buildValueCardHtml(await value("worth 444")), /好友码 444/);
+  assert.match(buildValueCardHtml(await value(`估价 ${sid(555)}`)), /好友码 555/);
+  await text("alt 666");
+  assert.match(await text("估价 小号"), /多个小号[\s\S]*222.*666/);
+  assert.match(await text("估价", { ...alice, mentions: [{ userId: "bob" }, { userId: "c" }] }), /只 @ 一位/);
+  assert.equal((await value("估价 666")).accountLabel, "小号2");
+  const direct = await value("估价 333");
+  assert.equal(direct.accountLabel, "");
+  assert.doesNotMatch(buildValueCardHtml(direct), /阿乙|已绑定/);
+  assert.equal(calls.length, 10);
+  for (const [i, code] of [111, 111, 111, 222, 222, 333, 444, 555, 666, 333].entries()) {
+    assert.equal(calls[i].method, "POST"); assert.equal(calls[i].path, "/rpc");
+    assert.deepEqual(JSON.parse(calls[i].body), { action: "call", method: "Player.GetOwnedGames",
+      parameters: { steamid: sid(code), include_appinfo: true, include_played_free_games: true } });
+  }
+});
+
+const storeItems = (...items) => JSON.stringify({ response: { store_items: items } });
+const storeItem = (id, fields = {}) => ({ appid: id, id, success: 1, item_type: 0, ...fields });
+
+test("估价 sums exact CNY fen, distinguishes free games, ranks two independent TOP 5s and shows exclusions", async t => {
+  const urls = [];
+  const { value } = await accountHarness(t, { fetchStoreItems: async () => storeItems(storeItem(7, { is_free: true })),
+    fetchPrices: async url => {
+      urls.push(url);
+      return JSON.stringify({ 1: offer(10005, 5002), 2: offer(2500), 3: offer(3000), 4: offer(6000, 1500),
+        5: offer(4000, 0), 6: offer(5000), 7: { success: true, data: [] }, 999: offer(9999999) });
+    } }, () => libraryReply([12, 200, 30, 100, 60, 0, 360].map((min, i) => owned(i + 1, min))));
+  const card = await value("估价 42");
+  assert.deepEqual(urls, ["https://store.steampowered.com/api/appdetails?appids=1,2,3,4,5,6,7&filters=price_overview&cc=cn"]);
+  assert.deepEqual([card.total, card.paid, card.free, card.unpriced], [7, 6, 1, 0]);
+  assert.equal(card.duration, "12 小时 42 分钟");
+  assert.deepEqual([card.initial, card.final], [30505, 17002]);
+  assert.deepEqual(card.expensive.map(g => g.name), ["游戏1", "游戏4", "游戏6", "游戏5", "游戏3"]);
+  assert.deepEqual(card.longest.map(g => g.name), ["游戏7", "游戏2", "游戏4", "游戏5", "游戏3"]);
+  const html = buildValueCardHtml(card);
+  const [expensive, longest] = [...html.matchAll(/<section [^>]+>([\s\S]*?)<\/section>/g)].map(m => m[1]);
+  for (const section of [expensive, longest]) {
+    assert.deepEqual([...section.matchAll(/class="rank">(\d+)</g)].map(m => m[1]), ['1','2','3','4','5']);
+  }
+  assert.match(expensive, /原价最贵 TOP 5[\s\S]*游戏1[\s\S]*¥100\.05.*¥50\.02/);
+  assert.match(expensive, /−100%/);
+  assert.match(longest, /玩最久 TOP 5[\s\S]*游戏7[\s\S]*100\.00%[\s\S]*6 小时.*免费/);
+  assert.match(longest, /width:55\.56%/);
+  assert.match(html, /<footer>[^]*国区商店本体标价[^]*隐藏游戏、未公开 DLC[^]*停售/);
+  assert.doesNotMatch(html, /限流，|稍后再试/);
+});
+
+test("估价 uses 35-ID batches and a 24h disk cache shared between callers and plugin reloads, including free games", async t => {
+  const urls = [], times = [];
+  const games = Array.from({ length: 71 }, (_, i) => owned(i + 1));
+  let clock = Date.parse("2026-01-01T00:00:00Z");
+  const config = { now: () => clock, priceDelayMs: 15, fetchPrices: async url => {
+    urls.push(url); times.push(performance.now());
+    return JSON.stringify(Object.fromEntries(storeIds(url).map(id => [id, id === "3" ? { success: true, data: [] } : offer(100)])));
+  } };
+  const service = () => libraryReply(games);
+  const first = await accountHarness(t, config, service);
+  assert.equal((await first.value("value 42")).initial, 7000);
+  assert.deepEqual(urls.map(u => storeIds(u).length), [35, 35, 1]);
+  assert.ok(times[1] - times[0] >= 10 && times[2] - times[1] >= 10);
+  const saved = fs.readFileSync(first.cache, "utf8");
+  assert.equal(Object.keys(JSON.parse(saved)).length, 71);
+  assert.doesNotMatch(saved, /游戏|steamid|playtime|7656119|alice/i);
+  const second = await accountHarness(t, { ...config, ...first.paths }, service);
+  clock += 86_400_000 - 1;
+  assert.equal((await second.value("worth 100", bob)).paid, 70);
+  assert.equal(urls.length, 3);
+  games.push(owned(72));
+  await second.value("value 100");
+  assert.deepEqual(storeIds(urls.at(-1)), ["72"]);
+  clock++;
+  await second.value("value 42");
+  assert.deepEqual(urls.slice(4).map(url => storeIds(url).length), [35, 35, 1]);
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(first.cache))).length, 72);
+});
+
+test("private/empty libraries and AccessDenied give privacy advice, RPC errors stay distinct and never hit store", async t => {
+  let response, priceCalls = 0;
+  const { text } = await accountHarness(t, { fetchPrices: () => { priceCalls++; } }, () => {
+    if (response instanceof Error) throw response;
+    return response;
+  });
+  for (response of [libraryReply([]), { status: 200, body: "{}" }, { status: 502, body: '{"error":"AccessDenied"}' }]) {
+    assert.match(await text("估价 1"), /私密.*游戏详情.*公开/);
+  }
+  for (response of [new Error("secret"), { status: 409, body: '{"error":"not_online"}' }, { status: 200, body: "bad" }]) {
+    const result = await text("value 1");
+    assert.match(result, /暂时无法读取/);
+    assert.doesNotMatch(result, /secret|not_online|私密/);
+  }
+  response = { status: 429, body: "" };
+  assert.match(await text("worth 1"), /限流/);
+  assert.equal(priceCalls, 0);
+});
+
+test("store 429 keeps completed batches and playtime, cools down and retries only missing IDs after recovery", async t => {
+  let clock = 1000, count = 0;
+  const { value, cache } = await accountHarness(t, { now: () => clock, fetchPrices: url => {
+    if (++count === 2) throw new HttpStatusError(429);
+    return flatPrices(url);
+  } }, () => libraryReply(Array.from({ length: 71 }, (_, i) => owned(i + 1, 60))));
+  const first = await value("worth 1");
+  assert.equal(first.paid, 35);
+  assert.equal(first.unpriced, 36);
+  assert.equal(first.duration, "71 小时");
+  assert.equal(first.initial, 3500);
+  assert.match(first.notices[0], /Steam 商店限流.*仅统计已查到/);
+  assert.equal(Object.keys(JSON.parse(fs.readFileSync(cache))).length, 35);
+  assert.match((await value("worth 2")).notices[0], /限流，/);
+  assert.equal(count, 2);
+  clock += 60_001;
+  assert.equal((await value("worth 2")).paid, 71);
+  assert.equal(count, 4);
+});
+
+test("store outage, invalid JSON, timeout and wrong-currency rows cannot produce false zero totals or poison cache", async t => {
+  let mode = 0;
+  const { value, cache } = await accountHarness(t, { priceTimeoutMs: 30, fetchPrices: url => {
+    if (mode === 0) throw new Error("private upstream response");
+    if (mode === 1) return "invalid";
+    if (mode === 2) return new Promise(() => {});
+    if (mode === 3) return JSON.stringify({ 1: offer(1080), 2: offer(200, 99, "USD"), 3: offer(-200), 4: { success: false } });
+    return flatPrices(url);
+  } }, () => libraryReply([owned(1), owned(2), owned(3), owned(4), owned(5, 90)]));
+  fs.writeFileSync(cache, "{corrupt");
+  const timer = setTimeout(() => {}, 1000);
+  t.after(() => clearTimeout(timer));
+  for (mode of [0, 1, 2]) {
+    const result = await value("value 11");
+    assert.equal(result.initial, null);
+    assert.equal(result.final, null);
+    assert.equal(result.unpriced, 5);
+    assert.equal(result.longest[0].duration, "1 小时 30 分钟");
+    assert.match(result.notices[0], /Steam 商店.*稍后再试/);
+    const html = buildValueCardHtml(result);
+    assert.match(html, /暂无数据/);
+    assert.doesNotMatch(html, /private upstream|¥0\.00/);
+  }
+  mode = 3;
+  const partial = await value("value 11");
+  assert.equal(partial.initial, 1080);
+  assert.match(partial.notices[0], /部分游戏未返回有效国区价格/);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cache))), ["1"]);
+  mode = 4;
+  assert.equal((await value("value 11")).initial, 1480);
+});
+
+test("recheck selected alt after slow price I/O and never show a revoked library", async t => {
+  const { text, paths } = await accountHarness(t, { fetchPrices: url => {
+    writeList(paths, []);
+    return flatPrices(url);
+  } }, () => libraryReply([owned(1, 20)]));
+  await text("alt 123");
+  const result = await text("估价 小号");
+  assert.match(result, /绑定信息已更新/);
+  assert.doesNotMatch(result, /阿甲|游戏1|¥/);
+});
+
+test("估价 SDK sends just one high-DPI PNG and leaves binding records untouched", async t => {
+  const games = Array.from({ length: 7 }, (_, i) => owned(i + 1, (i + 1) * 60));
+  const { harness, paths, text } = await accountHarness(t, {
+    fetchPrices: flatPrices, renderValueCard: null,
+  }, () => libraryReply(games));
+  await text('绑定 42');
+  const before = fs.readFileSync(paths.dataPath);
+  const { messages } = await harness.command('/steam 估价', alice);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(messages[0].elements.map(e => e.type), ['image']);
+  const { path: file } = messages[0].elements[0].attrs;
+  assert.equal(path.dirname(file), paths.rendersDir);
+  assert.match(path.basename(file), /^value-.*\.png$/);
+  const png = fs.readFileSync(file);
+  assert.equal(detectImageMime(png), 'image/png');
+  assert.equal(png.readUInt32BE(16), VALUE_CARD_WIDTH * 2);
+  assert.ok(png.readUInt32BE(20) > 1800);
+  assert.equal(png.toString('ascii', -8 + png.length, png.length - 4), 'IEND');
+  assert.deepEqual(fs.readFileSync(paths.dataPath), before);
+});
+
+test('估价 batches app-only metadata, validates cover paths and reuses thumbnails and verified free status', async t => {
+  const requests = [], images = [], summaryIds = [];
+  const avatar = 'https://avatars.steamstatic.com/fixture.jpg';
+  const input = [owned(1, 90), { ...owned(2, 60), name: '<script>bad()</script>' }, owned(3, 10), owned(4, 2)];
+  const { value } = await accountHarness(t, {
+    fetchSummaries: async url => {
+      summaryIds.push(batchIds(url));
+      return summariesResponse([player(sid(42), { personaname: 'A <B>', avatarfull: avatar })]);
+    },
+    fetchPrices: async () => JSON.stringify({ 1: offer(123450, 61725), 2: { success: true, data: [] },
+      3: { success: true, data: [] }, 4: offer(0) }),
+    fetchStoreItems: async url => {
+      requests.push(new URL(url));
+      return storeItems(
+        storeItem(1, { name: '游戏中文版', assets: { small_capsule: 'capsule_231x87_schinese.jpg' } }),
+        storeItem(2, { is_free: true, assets: { small_capsule: 'https://bad.invalid/icon.png' } }),
+        storeItem(3, { id: 22, is_free: true, name: '错误匹配' }), storeItem(5, { name: '无关游戏' })
+      );
+    },
+    fetchImageBuffer: async url => { images.push(url); return TINY_PNG; },
+  }, () => libraryReply(input));
+  const data = await value('估价 42');
+  assert.deepEqual(summaryIds, [[sid(42)]]);
+  assert.equal(data.steamName, 'A <B>');
+  assert.match(data.avatarDataUri, /^data:image\/png;/);
+  assert.deepEqual([data.paid, data.free, data.unpriced], [1, 2, 1]);
+  assert.equal(data.expensive.length, 1);
+  assert.equal(data.expensive[0].name, '游戏中文版');
+  assert.match(data.expensive[0].gameImageDataUri, /^data:image\/png;/);
+  assert.ok(images.includes(avatar));
+  assert.ok(images.includes('https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/capsule_231x87_schinese.jpg'));
+  assert.equal(images.length, 5);
+  assert.ok(images.every(url => new URL(url).hostname.endsWith('.steamstatic.com')));
+  assert.equal(requests.length, 1);
+  const request = requests[0];
+  assert.equal(request.origin + request.pathname, 'https://api.steampowered.com/IStoreBrowseService/GetItems/v1/');
+  assert.doesNotMatch(request.href, /alice|steamid|7656119|script/i);
+  assert.deepEqual(JSON.parse(request.searchParams.get('input_json')).ids.map(row => row.appid), [1, 2, 3, 4]);
+  const html = buildValueCardHtml(data);
+  assert.match(html, /A &lt;B&gt;/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, /¥1,234\.50/);
+  assert.doesNotMatch(html, /<script>|错误匹配|无关游戏|bad.invalid/);
+  const cached = await value('worth 42');
+  assert.equal(cached.free, 2);
+  assert.deepEqual(JSON.parse(requests[1].searchParams.get('input_json')).ids, [{ appid: 3 }, { appid: 4 }]);
+  assert.equal(images.length, 5);
+});
+
+test('估价 handles free-only and no-playtime libraries, partial results, unavailable art and long names', async t => {
+  const { value } = await accountHarness(t, {
+    fetchImageBuffer: async () => { throw new Error('offline'); },
+    fetchStoreItems: async () => storeItems(storeItem(9, { is_free: true })),
+    fetchPrices: async () => JSON.stringify({ 9: { success: true, data: [] } }),
+  }, () => libraryReply([owned(9), owned(9)]));
+  const free = await value('估价 42');
+  assert.deepEqual([free.total, free.free, free.unpriced, free.initial, free.final], [1, 1, 0, 0, 0]);
+  const empty = buildValueCardHtml(free);
+  assert.match(empty, /游戏列表不完整/);
+  assert.match(empty, /暂无可用的付费游戏标价/);
+  assert.match(empty, /暂无可见的游玩时长/);
+  assert.match(empty, /0 分钟/);
+  const stalled = await accountHarness(t, {
+    fetchPrices: flatPrices, storeItemsTimeoutMs: 15, fetchStoreItems: () => new Promise(() => {}),
+    coverTimeoutMs: 15, fetchImageBuffer: () => new Promise(() => {}),
+  }, () => libraryReply([{ ...owned(11, 15), name: '游\n戏\u202e' + '超长标题'.repeat(100) }]));
+  const timer = setTimeout(() => {}, 1000);
+  t.after(() => clearTimeout(timer));
+  const report = await stalled.value('估价 42');
+  assert.equal(report.initial, 100);
+  const html = buildValueCardHtml(report);
+  assert.doesNotMatch(html, /<img |\u202e/);
+  assert.match(html, /游 戏 超长标题.*…/);
+  assert.match(html, /过长名称已用省略号标示/);
+  assert.match(html, /class="thumb"><svg/);
+});
+
+test('估价 timeout, renderer failure and invalid PNG give only a short error, never a text report', async t => {
+  let mode = 0;
+  const { command, paths } = await accountHarness(t, {
+    fetchPrices: flatPrices, valueRenderTimeoutMs: 25,
+    renderValueCard: async () => {
+      if (mode === 0) throw new Error('internal failure');
+      if (mode === 1) return { png: Buffer.from('invalid') };
+      return new Promise(() => {});
+    },
+  }, () => libraryReply([owned(42, 60)]));
+  const timer = setTimeout(() => {}, 1000);
+  t.after(() => clearTimeout(timer));
+  for (mode of [0, 1, 2]) {
+    const result = await command('估价 42');
+    assert.deepEqual(result.elements.map(e => e.type), ['text']);
+    assert.equal(result.text, 'Steam 估价图片生成失败，请稍后再试。');
+    assert.ok(!fs.existsSync(paths.rendersDir));
+  }
+});
+
+test('估价 checks the selected binding again after rendering, including when rendering fails', async t => {
+  for (const fail of [false, true]) {
+    const { paths, text } = await accountHarness(t, {
+      fetchPrices: flatPrices,
+      renderValueCard: async () => {
+        writeList(paths, []);
+        if (fail) throw new Error('failed');
+        return { png: TINY_PNG };
+      },
+    }, () => libraryReply([owned(42, 60)]));
+    await text('alt 222');
+    assert.match(await text('估价 小号'), /绑定信息已更新/);
+    assert.ok(!fs.existsSync(paths.rendersDir));
+  }
+});
+
+// Offline gateway fixtures. Only synthetic product IDs enter the requests.
+const itadId = id => `00000000-0000-4000-8000-${String(id).padStart(12, '0')}`;
+const itadMap = keys => Object.fromEntries(keys.map(key => [key, itadId(key.slice(4))]));
+const cn = amountInt => ({ currency: 'CNY', amountInt });
+const quote = (id, initial = 1234, final = 617, low = 500, all = 99) => ({
+  id, historyLow: { all: cn(all) },
+  deals: [{ shop: { id: 61 }, regular: cn(initial), price: cn(final), storeLow: cn(low) }],
+});
+const mappingPath = '/g/itad/lookup/id/shop/61/v1';
+const pricesPath = '/g/itad/games/prices/v3?country=CN&shops=61';
+function gatewayFixture(respond) {
+  const requests = [];
+  async function fetchItad(url, options) {
+    const target = new URL(url);
+    const path = target.pathname + target.search;
+    const body = options.body && JSON.parse(options.body);
+    requests.push({ path, body, url: String(url), options });
+    const result = await respond(path, body);
+    return result instanceof Response ? result : Response.json(result);
+  }
+  return { requests, fetchItad };
+}
+
+test('ITAD primary maps 401 games in 200-ID batches, prices without Steam fallback and reuses fresh CNY cache', async t => {
+  const games = Array.from({ length: 401 }, (_, i) => owned(i + 1, i + 20));
+  let fallback = 0, clock = 100_000;
+  const { fetchItad, requests } = gatewayFixture((path, ids) => path === mappingPath ? itadMap(ids) :
+    ids.map(id => quote(id, 1255, 1001, 355, 22)).reverse());
+  const config = { now: () => clock, fetchItad, fetchPrices: () => { fallback++; return '{}'; } };
+  const first = await accountHarness(t, config, () => libraryReply(games));
+  const card = await first.value('估价 42');
+  assert.deepEqual([card.initial, card.final, card.steamLow, card.lowCount, card.paid], [503255, 401401, 142355, 401, 401]);
+  assert.equal(fallback, 0);
+  assert.deepEqual(card.notices, []);
+  for (const target of [mappingPath, pricesPath]) {
+    const batches = requests.filter(r => r.path === target).map(r => r.body);
+    assert.deepEqual(batches.map(b => b.length), [200, 200, 1]);
+    const expected = games.map(g => target === mappingPath ? `app/${g.appid}` : itadId(g.appid));
+    assert.deepEqual(batches.flat(), expected);
+  }
+  for (const { path, url, options } of requests) {
+    assert.equal(url, (process.env.LXBOT_SECRET_GATEWAY || 'http://127.0.0.1:1081') + path);
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers['Content-Type'], 'application/json');
+    assert.doesNotMatch(JSON.stringify(options), /key|7656119|游戏|alice|steamid|playtime/i);
+  }
+  const saved = fs.readFileSync(first.cache, 'utf8');
+  assert.doesNotMatch(saved, /7656119|游戏|alice|playtime|steamid|gateway|http:|app\//i);
+  assert.deepEqual(JSON.parse(saved)['1'], { source: 'itad', at: clock,
+    price: { initial: 1255, final: 1001, steamLow: 355, allLow: 22 } });
+  const html = buildValueCardHtml(card);
+  assert.match(html, /国区原价合计.*¥5,032<small>\.55.*折后现价合计.*¥4,014<small>\.01.*Steam 史低合计.*¥1,423<small>\.55/);
+  assert.match(html, /已计价 401 款.*查到史低 401 款/);
+  assert.match(html, /IsThereAnyDeal/);
+  const second = await accountHarness(t, { ...config, ...first.paths }, () => libraryReply(games));
+  clock += 86_399_999;
+  assert.equal((await second.value('worth 55')).steamLow, card.steamLow);
+  assert.equal(requests.length, 6);
+  clock++;
+  assert.equal((await second.value('value 55')).steamLow, card.steamLow);
+  assert.equal(requests.length, 12);
+  assert.equal(fallback, 0);
+});
+
+test('ITAD sparse mapping, invalid currency, wrong shop and absent quotes fall back only for missing apps', async t => {
+  const fallback = [];
+  const { fetchItad, requests } = gatewayFixture((path, keys) => {
+    if (path === mappingPath) return { ...itadMap(keys), 'app/2': null, 'app/3': 'bad', 'app/9': itadId(1) };
+    const usd = quote(itadId(4)); usd.deals[0].price.currency = 'USD';
+    const gog = quote(itadId(5)); gog.deals[0].shop.id = 35;
+    const missingLow = quote(itadId(6), 1500, 900); missingLow.deals[0].storeLow.currency = 'EUR';
+    return [missingLow, gog, usd, quote(itadId(8), 0, 0, 2000), quote(itadId(1), 3100, 0, 0), quote(itadId(99))];
+  });
+  const { value, cache } = await accountHarness(t, { fetchItad, fetchPrices: url => {
+    fallback.push(...storeIds(url)); return flatPrices(url);
+  } }, () => libraryReply(Array.from({ length: 9 }, (_, i) => owned(i + 1, 30))));
+  const data = await value('估价 42');
+  assert.deepEqual(fallback, ['2','3','4','5','7']);
+  assert.deepEqual(requests[1].body, [1,4,5,6,7,8].map(itadId));
+  assert.deepEqual([data.paid, data.free, data.initial, data.final], [8, 1, 8200, 1400]);
+  assert.deepEqual([data.steamLow, data.lowCount], [500, 3]);
+  const prices = JSON.parse(fs.readFileSync(cache));
+  assert.equal(prices['4'].price.steamLow, 500);
+  assert.equal(prices['5'].price.steamLow, null);
+  assert.equal(prices['6'].price.steamLow, null);
+  assert.equal(prices['6'].price.allLow, 99);
+  assert.match(buildValueCardHtml(data), /已计价 8 款.*查到史低 3 款/);
+});
+
+test('ITAD gateway failure for one price batch preserves successful batches, zero lows and exact fallback IDs', async t => {
+  const fallback = [];
+  const { fetchItad } = gatewayFixture((path, ids) => {
+    if (path === mappingPath) return itadMap(ids);
+    if (ids[0] === itadId(201)) return new Response('temporary', { status: 502 });
+    return ids.map(id => quote(id, 500, 300, 0));
+  });
+  const { value } = await accountHarness(t, { fetchItad, fetchPrices: url => {
+    fallback.push(storeIds(url)); return flatPrices(url);
+  } }, () => libraryReply(Array.from({ length: 237 }, (_, i) => owned(i + 1))));
+  const result = await value('估价 123');
+  assert.deepEqual(fallback.map(batch => batch.length), [35, 2]);
+  assert.deepEqual(fallback.flat(), Array.from({ length: 37 }, (_, i) => String(i + 201)));
+  assert.deepEqual([result.initial, result.final, result.steamLow, result.lowCount], [103700, 63700, 0, 200]);
+  assert.match(buildValueCardHtml(result), /Steam 史低合计.*¥0<small>\.00/);
+});
+
+test('legacy prices survive ITAD timeouts, upgrade in place and never create fictitious lows', async t => {
+  let stalled = true;
+  const fallback = [], clock = 500_000;
+  const { fetchItad, requests } = gatewayFixture((path, keys) => {
+    if (stalled) return new Promise(() => {});
+    return path === mappingPath ? itadMap(keys) : keys.map(id => quote(id));
+  });
+  const { value, cache } = await accountHarness(t, { now: () => clock, itadBudgetMs: 35, fetchItad,
+    fetchPrices: url => { fallback.push(...storeIds(url)); return flatPrices(url); } },
+    () => libraryReply([owned(1), owned(2), owned(3)]));
+  fs.writeFileSync(cache, JSON.stringify({ 1: { at: 499_990, price: { initial: 1000, final: 800 } }, 2: { at: 10, price: null } }));
+  const timer = setTimeout(() => {}, 1000); t.after(() => clearTimeout(timer));
+  const first = await value('估价 1');
+  assert.deepEqual([first.initial, first.final, first.steamLow, first.lowCount], [1100, 900, null, 0]);
+  assert.deepEqual(fallback, ['3']);
+  assert.match(buildValueCardHtml(first), /Steam 史低合计.*暂无数据/);
+  assert.ok(requests[0].options.signal.aborted);
+  stalled = false;
+  const updated = await value('估价 1');
+  assert.deepEqual(requests[1].body, ['app/1','app/2']);
+  assert.deepEqual([updated.initial, updated.final, updated.lowCount, updated.steamLow], [2568, 1334, 2, 1000]);
+  assert.equal(JSON.parse(fs.readFileSync(cache))['2'].price.steamLow, 500);
+  await value('估价 1');
+  assert.equal(requests.length, 3);
+  assert.deepEqual(fallback, ['3']);
+});
+
+test('ITAD 查价 and price support AppIDs, aliases and multiword names, distinguish store and all-time lows', async t => {
+  const fallback = [];
+  const { fetchItad, requests } = gatewayFixture((path, ids) => {
+    if (path.startsWith('/g/itad/games/lookup/v1')) return { found: true, game: { title: 'Test Game', id: itadId(42) } };
+    if (path.startsWith('/g/itad/games/search/v1')) return [{ id: itadId(23), title: 'Test Game: Extras' }, { id: itadId(42), title: 'Test Game' }];
+    if (path === '/g/itad/lookup/shop/61/id/v1') return { [itadId(42)]: ['sub/100', 'app/42'] };
+    if (path === pricesPath) return ids.map(id => quote(id));
+  });
+  const { text } = await accountHarness(t, { fetchItad, fetchPrices: url => { fallback.push(url); return '{}'; } });
+  assert.match(await text('帮助'), /查价.*price/);
+  assert.match(await text('查价'), /用法/);
+  assert.match(await text('查价 9999999999999'), /用法/);
+  assert.equal(requests.length, 0);
+  const result = await text('PRICE Test Game');
+  assert.match(result, /Test Game · AppID 42\nSteam 国区原价 ¥12\.34 · 现价 ¥6\.17（−50%）\nSteam 史低 ¥5\.00 · 全平台史低 ¥0\.99/);
+  assert.equal(requests[0].path, '/g/itad/games/search/v1?title=Test%20Game&results=5');
+  assert.equal(requests[0].options.method, 'GET');
+  assert.deepEqual(requests[1].body, [itadId(42)]);
+  assert.deepEqual(requests[2].body, [itadId(42)]);
+  assert.equal(await text('查价 42'), result);
+  assert.equal(requests[3].path, '/g/itad/games/lookup/v1?appid=42');
+  assert.match(await text('查价 空洞骑士'), /AppID 367520/);
+  assert.equal(requests[4].path, '/g/itad/games/lookup/v1?appid=367520');
+  assert.deepEqual(fallback, []);
+});
+
+test('localized title lookup only uses store search for identification, gateway outages fall back without invented prices', async t => {
+  const fallback = [];
+  const { fetchItad, requests } = gatewayFixture((path, ids) => {
+    if (path.includes('/games/search/')) return [];
+    if (path.includes('appid=15')) return new Response('gateway detail', { status: 429 });
+    return path === mappingPath ? itadMap(ids) : ids.map(id => quote(id));
+  });
+  const { text } = await accountHarness(t, { fetchItad, fetchSearch: url => JSON.stringify({
+    items: new URL(url).searchParams.get('term') === '测试标题' ? [{ type: 'app', id: 1, name: '测试标题', price: cn(999) }] : [],
+  }), fetchPrices: url => { fallback.push(...storeIds(url)); return flatPrices(url); } });
+  assert.match(await text('查价 测试标题'), /测试标题.*AppID 1[\s\S]*¥6\.17/);
+  assert.deepEqual(requests[1].body, ['app/1']);
+  assert.deepEqual(fallback, []);
+  assert.match(await text('查价 nonexistent'), /暂未找到/);
+  const single = await text('查价 15');
+  assert.match(single, /AppID 15[\s\S]*现价 ¥1\.00（无折扣）[\s\S]*Steam 史低 暂无数据 · 全平台史低 暂无数据/);
+  assert.doesNotMatch(single, /gateway detail/);
+  assert.deepEqual(fallback, ['15']);
+});
+
+test('Steam fallback cache retries ITAD after cooldown and retains its original expiry', async t => {
+  let clock = 5_000, recovered = false, fallback = 0;
+  const { fetchItad, requests } = gatewayFixture((path, ids) => {
+    if (!recovered) return new Response('unavailable', { status: 503 });
+    return path === mappingPath ? itadMap(ids) : ids.map(id => quote(id));
+  });
+  const { value, cache } = await accountHarness(t, { now: () => clock, fetchItad,
+    fetchPrices: url => { fallback++; return flatPrices(url); } }, () => libraryReply([owned(55)]));
+  assert.equal((await value('估价 1')).initial, 100);
+  clock += 900_000;
+  assert.equal((await value('估价 1')).initial, 100);
+  assert.equal(JSON.parse(fs.readFileSync(cache))['55'].at, 5000);
+  assert.equal((await value('估价 1')).steamLow, null);
+  assert.equal(requests.length, 2);
+  recovered = true; clock += 900_000;
+  assert.equal((await value('估价 1')).steamLow, 500);
+  assert.equal(fallback, 1);
 });

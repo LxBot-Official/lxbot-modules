@@ -150,7 +150,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "1155be441ee8bf3c72b9c73dff52013aad6db86a12a866dbfebffa620cbf91bf",
+      "version": "f9b34d6be4351bf95ef555223feb7b340ec11dd9981ad2a713ac2fadc19ced21",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -164,13 +164,11 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "794eaf7dd2740f5cba0cb3b58c01a05377bcfec3dc3790628f7c3cc9b7696855",
-        "version": "1155be441ee8bf3c72b9c73dff52013aad6db86a12a866dbfebffa620cbf91bf",
-        "separate": [
-          "test.cjs"
-        ]
+        "revision": "a029d7aba3be18abbb1a9df71dc20f5fda9642258cecf5feb04e5bd1fbdd198b",
+        "version": "f9b34d6be4351bf95ef555223feb7b340ec11dd9981ad2a713ac2fadc19ced21"
       },
       "files": {
+        "README.md": "141d1c0a483ea5a394284f386111fad683be012f",
         "accounts.cjs": "9581929fb44d24ffd57cb719c892a0fcd2db27bd",
         "card_fonts.cjs": "8047f94c707db096bf1267abaed2c8ff2b8836ec",
         "fonts/NOTICE.txt": "37f694ef5606236395be0bf889b8705d39ea2437",
@@ -196,20 +194,21 @@
         "fonts/OFL-STIX.txt": "11b7b8e8892a6ec8fbe709cc10fa7a12d53a4501",
         "fonts/RadicalExtension.woff2": "84866c0bc5dc65c8dcca53c6448a64a3777cc2e7",
         "fonts/index.json": "e68e649b4bef71423b583cb09c792b4ef95478ed",
-        "game_titles.cjs": "2e66dd777999411cf555e671a1ea0aff7fa24d14",
+        "game_titles.cjs": "995bdc6a2090019916624a01b8b8d7901cf25443",
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
-        "library_value.cjs": "0fc807cfba7681e39c56d4baf9f7395fe8ef60b9",
-        "main.cjs": "98cf78b5d76b6b03bdebdaea1bd8047532debebd",
+        "itad.cjs": "85e371f9b313745bf4c26598ad68f7b8efaf71bd",
+        "library_value.cjs": "64f007e411016b1dcc49d6dea327b294a1064ace",
+        "main.cjs": "c87f0d1bf62bf0731dc1894b2fe7290bc6c3a669",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
-        "plugin.json": "e5d70b529e42fe9de4ae867d761e92846800ec70",
+        "plugin.json": "a96c69e7d53c84fe39caca6536eb7fd6427706a9",
         "poll.cjs": "d2d1c7265441ef6fd7244064817130cd3e228bdd",
         "presence.cjs": "7e27aadf6f3350c76659422cbe56f8d6eb1aaa8d",
-        "render_card.cjs": "a2215e4eb60dbc59f71ae989dba79e7dd10c5bf4",
+        "render_card.cjs": "0a8901e5b374c6df2e226f50fe177d40de08bbe5",
         "rich_presence.cjs": "0f35ddb56836ff1cdbd0b99cccd4dc5d40154041",
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "8a5cb6562100fd47d4dac228068af6b5e99210e1"
+        "test.cjs": "b42b7c4007c82fe9e19e9f8d2c36e7352e49b5e6"
       }
     },
     "mcp/browser": {

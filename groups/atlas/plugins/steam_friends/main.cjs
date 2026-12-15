@@ -2,7 +2,7 @@
 
 const { installPolling, isUsableProfile } = require("./poll.cjs");
 const { accountKey, accountIndex, accountsFor, altsFor, countUnit, chooseAlt } = require("./accounts.cjs");
-const { createLibraryEstimator } = require("./library_value.cjs");
+const { createPricing } = require("./library_value.cjs");
 const { cleanText, createSummaryReader } = require("./player_summaries.cjs");
 const { createPresenceReader } = require("./presence.cjs");
 const { h } = require("@lxbot/plugin-sdk");
@@ -31,6 +31,7 @@ const {
   MAX_RENDER_FILES,
   renderStatusCard,
   renderValueCard,
+  formatPrice,
   renderNotifyCard,
   saveRenderedPng,
 } = require("./render_card.cjs");
@@ -51,6 +52,7 @@ const LIST_CMDS = new Set(["list", "ls", "列表", "全部", "all"]);
 const BIND_CMDS = new Set(["绑定", "bind", "add", "set", "记录", "登记"]);
 const BIND_ALT_CMDS = new Set(["绑定小号", "bindalt", "alt"]);
 const UNBIND_ALT_CMDS = new Set(["解绑小号", "unbindalt"]);
+const PRICE_CMDS = new Set(["查价", "price"]);
 const VALUE_CMDS = new Set(["估价", "value", "worth"]);
 const FIND_CMDS = new Set(["查", "find", "search", "get", "查询"]);
 const UNBIND_CMDS = new Set(["解绑", "unbind", "del", "delete", "remove", "删除"]);
@@ -62,17 +64,18 @@ const WATCH_ON_TOKENS = new Set(["开", "开启", "on", "enable", "start", "1", 
 const WATCH_OFF_TOKENS = new Set(["关", "关闭", "off", "disable", "stop", "0", "false"]);
 
 const HELP_TEXT = [
-  "🎮 Steam 好友码与状态",
-  "• /steam 或 /steam 列表 [页码] — 好友短链（s.team/p/），发起人可翻页",
+  "🎮 Steam 好友与价格",
+  "• /steam 或 /steam 列表 [页码] — 好友短链（s.team/p/），可翻页",
   "• /steam 绑定 <好友码/ID64/主页链接> [备注] — 主号（bind）",
   "• /steam <好友码> [备注] — 快捷绑主号",
-  "• /steam 绑定小号 <好友码> [备注] — 支持多个，同码更新（bindalt、alt）",
+  "• /steam 绑定小号 <好友码> [备注] — 可绑多个（bindalt、alt）",
   "• /steam 解绑 — 仅删除主号（unbind）",
-  "• /steam 解绑小号 [好友码] — 仅一个可省略号码（unbindalt）",
+  "• /steam 解绑小号 [好友码] — 仅一个可省略（unbindalt）",
   "• /steam 查 <关键词或@某人> — 数字好友码、ID64 和状态",
-  "• /steam 状态 [关键词/@某人] — 实时状态卡片",
-  "• /steam 播报 开|关 — 每 30 秒检查一次，退出由下一轮确认",
-  "• /steam 估价 [小号/alt/@某人/好友码/SteamID64] — 国区估价（value、worth），默认自己主号，多小号请用好友码",
+  "• /steam 状态 [关键词/@某人] — 状态卡片",
+  "• /steam 播报 开|关 — 每 30 秒检查",
+  "• /steam 估价 [小号/alt/@某人/好友码/ID64] — 默认主号（value、worth）",
+  "• /steam 查价 <游戏名或AppID> — 国区现价和史低（price）",
   "• /steam 帮助（help）",
   "别名 /好友码、/steamid。备注限 40 字。仅限 Steam 可见信息。",
 ].join("\n");
@@ -660,7 +663,8 @@ function apply(ctx, config = {}) {
     titleTimeoutMs: config.titleTimeoutMs,
     now: nowFn,
   });
-  const estimateLibrary = createLibraryEstimator(ctx, {
+  const { estimateLibrary, lookupPrice } = createPricing(ctx, {
+    fetchItad: config.fetchItad, itadTimeoutMs: config.itadTimeoutMs, itadBudgetMs: config.itadBudgetMs, fetchSearch: config.fetchSearch,
     now: nowFn, getPaths, formatDuration, fetchPrices: config.fetchPrices,
     fetchStoreItems: config.fetchStoreItems, storeItemsTimeoutMs: config.storeItemsTimeoutMs,
     priceDelayMs: config.priceDelayMs, priceTimeoutMs: config.priceTimeoutMs,
@@ -1257,7 +1261,7 @@ function apply(ctx, config = {}) {
   ctx
     .command("steam [input:text]", "Steam好友码记录与查询", { permission: "all" })
     .alias("好友码", "steamid")
-    .usage("/steam [绑定|绑定小号|列表|查|状态|播报|估价|解绑|解绑小号|帮助]")
+    .usage("/steam [绑定|绑定小号|列表|查|状态|播报|估价|查价|解绑|解绑小号|帮助]")
     .action(async ({ session, rest }) => {
       const raw = String(rest ?? "").trim();
       const { first, rest: afterFirst } = splitFirstToken(raw);
@@ -1290,6 +1294,10 @@ function apply(ctx, config = {}) {
 
       if (UNBIND_ALT_CMDS.has(lowerFirst)) return handleUnbind(session, true, afterFirst);
       if (VALUE_CMDS.has(lowerFirst)) return handleValue(session, afterFirst);
+      if (PRICE_CMDS.has(lowerFirst)) {
+        const result = await lookupPrice(afterFirst, session.signal);
+        return typeof result === "string" ? result : formatPrice(result);
+      }
 
       if (FIND_CMDS.has(lowerFirst)) {
         return handleFind(session, afterFirst);

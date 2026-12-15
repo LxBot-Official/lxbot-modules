@@ -1,0 +1,12 @@
+# Steam 好友与估价
+
+使用 `/steam 帮助` 查看绑定、好友状态、播报和价格指令。`/steam 估价` 默认查询自己绑定的主号，也可指定小号、群友、好友码或 SteamID64。`/steam 查价 <游戏名或AppID>` 和 `/steam price <游戏名或AppID>` 可直接查询单款游戏。
+
+## 国区价格
+
+- 运行环境需要 LxBot 插件 SDK、已有的 Steam 账号服务和卡片用 Chromium、Patchright Core。价格通过 `LXBOT_SECRET_GATEWAY` 下的 `itad` 授权访问 IsThereAnyDeal。密钥由网关注入。测试可在插件配置中提供 `fetchItad` 替代网络请求。
+- 游戏库只向价格接口发送产品编号。每批至多 200 个 Steam AppID，按 `app/<id>` 映射后查询 `country=CN&shops=61`。单款游戏使用名称搜索或 AppID 查找。ITAD 找不到本地化名称时，Steam 搜索只用来确认游戏身份。
+- 只接受 Steam 的人民币报价，按整数分计算。`regular` 和 `price` 分别表示原价和现价。`storeLow` 表示 Steam 史低，`historyLow.all` 是 ITAD 覆盖的各商店国区史低。卡片仅累计有相应记录的付费游戏，全部史低缺失时显示暂无数据。各游戏史低可能出现在不同日期，合计不代表某天的购物车价格或真实花费。
+- 仅对缺失有效报价且没有可用缓存的游戏向 Steam 补查价格。封面、中文名和免费状态仍可来自 Steam 元数据。价格缓存 24 小时，旧记录按需补查史低，Steam 补价 15 分钟后可再次尝试 ITAD。缓存只按 AppID 记录金额、来源和时间。
+
+在具备插件运行依赖的环境执行 `node --test test.cjs`。测试使用合成数据、模拟网络与离线 Chromium 渲染，不需要外部凭据。
