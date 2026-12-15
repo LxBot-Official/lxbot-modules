@@ -4180,6 +4180,119 @@ test('估价 batches app-only metadata, validates cover paths and reuses thumbna
   assert.equal(images.length, 5);
 });
 
+const snapshotAvatar = 'https://avatars.steamstatic.com/snapshot.jpg';
+const liveAvatar = 'https://avatars.steamstatic.com/live.jpg';
+const tinyAvatar = `data:image/png;base64,${TINY_PNG.toString('base64')}`;
+
+function writeValueSnapshots(paths) {
+  fs.writeFileSync(paths.statePath, JSON.stringify({ snapshots: {
+    alice: { steamId64: sid(11), steamName: 'Wrong account', avatarUrl: liveAvatar },
+    'alt:alice:42': { steamId64: sid(42), steamName: 'Cached player', avatarUrl: snapshotAvatar },
+  } }));
+}
+
+test('估价 recovers the exact SteamID snapshot and disk avatar after failed, missing or timed-out summaries', async t => {
+  const keepAlive = setTimeout(() => {}, 5000);
+  t.after(() => clearTimeout(keepAlive));
+  const requests = [];
+  let stalledSignal;
+  const replies = [() => { throw Error('offline'); }, () => summariesResponse([player(sid(11))]),
+    signal => { stalledSignal = signal; return new Promise(() => {}); }];
+  const { value, paths } = await accountHarness(t, {
+    fetchPrices: flatPrices, valueProfileTimeoutMs: 300,
+    fetchSummaries: (_, { signal }) => replies.shift()(signal),
+    fetchImageBuffer: async url => { requests.push(url); throw Error('offline'); },
+  }, () => libraryReply([owned(1)]));
+  writeValueSnapshots(paths);
+  const before = fs.readFileSync(paths.statePath);
+  const cache = createImageCache({ cacheDir: paths.cacheDir, fetchBuffer: async () => TINY_PNG });
+  await cache.getAvatarDataUri(snapshotAvatar);
+  for (let i = 0; i < 3; i++) {
+    const card = await value('估价 42');
+    assert.equal(card.steamName, 'Cached player');
+    assert.equal(card.avatarDataUri, tinyAvatar);
+    assert.equal(card.groupName, '');
+  }
+  assert.equal(stalledSignal.aborted, true);
+  assert.ok(requests.every(url => !url.startsWith('https://avatars.')));
+  assert.deepEqual(fs.readFileSync(paths.statePath), before);
+});
+
+test('估价 prefers each usable live field independently and never borrows another SteamID snapshot', async t => {
+  const avatars = [];
+  const replies = [player(sid(42), { personaname: 'New player' }),
+    player(sid(42), { communityvisibilitystate: 1, personaname: '', avatarfull: liveAvatar })];
+  const { value, paths } = await accountHarness(t, {
+    fetchPrices: flatPrices, fetchSummaries: () => summariesResponse(replies.splice(0, 1)),
+    fetchImageBuffer: async url => { if (url.startsWith('https://avatars.')) avatars.push(url); return TINY_PNG; },
+  }, () => libraryReply([owned(1)]));
+  writeValueSnapshots(paths);
+  assert.equal((await value('估价 42')).steamName, 'New player');
+  assert.equal((await value('估价 42')).steamName, 'Cached player');
+  const unknown = await value('估价 99');
+  assert.ok(!unknown.steamName && !unknown.avatarDataUri);
+  assert.deepEqual(avatars, [snapshotAvatar, liveAvatar]);
+});
+
+test('估价 retains the live name when avatar loading rejects or ignores its deadline', async t => {
+  const keepAlive = setTimeout(() => {}, 5000);
+  t.after(() => clearTimeout(keepAlive));
+  const attempts = [];
+  const { value, paths } = await accountHarness(t, {
+    fetchPrices: flatPrices, valueProfileTimeoutMs: 100,
+    fetchSummaries: () => summariesResponse([player(sid(42), { personaname: 'Live player', avatarfull: liveAvatar })]),
+    imageCache: {
+      getGameCapsuleDataUri: () => null,
+      async getAvatarDataUri(url, { signal }) {
+        attempts.push(signal);
+        if (attempts.length === 1) throw Error('offline');
+        return new Promise(() => {});
+      },
+    },
+  }, () => libraryReply([owned(1)]));
+  fs.writeFileSync(paths.statePath, '{broken');
+  for (let i = 0; i < 2; i++) {
+    const card = await value('估价 42');
+    assert.equal(card.steamName, 'Live player');
+    assert.ok(!card.avatarDataUri);
+  }
+  assert.equal(attempts[1].aborted, true);
+});
+
+test('估价 tries a distinct snapshot avatar if the live image is unavailable, without replacing the name', async t => {
+  const avatars = [];
+  const { value, paths } = await accountHarness(t, {
+    fetchPrices: flatPrices,
+    fetchSummaries: () => summariesResponse([player(sid(42), { personaname: 'Live player', avatarfull: liveAvatar })]),
+    fetchImageBuffer: async url => {
+      if (url.startsWith('https://avatars.')) avatars.push(url);
+      if (url === liveAvatar) throw Error('missing image');
+      return TINY_PNG;
+    },
+  }, () => libraryReply([owned(1)]));
+  writeValueSnapshots(paths);
+  const card = await value('估价 42');
+  assert.equal(card.steamName, 'Live player');
+  assert.equal(card.avatarDataUri, tinyAvatar);
+  assert.deepEqual(avatars, [liveAvatar, snapshotAvatar]);
+});
+
+test('估价 accepts live profiles slower than 2.2 seconds and uses the new avatar and name', async t => {
+  const avatars = [];
+  const { value, paths } = await accountHarness(t, {
+    fetchPrices: flatPrices, fetchSummaries: async () => {
+      await new Promise(resolve => setTimeout(resolve, 2300));
+      return summariesResponse([player(sid(42), { personaname: 'New player', avatarfull: liveAvatar })]);
+    },
+    fetchImageBuffer: async url => { if (url.startsWith('https://avatars.')) avatars.push(url); return TINY_PNG; },
+  }, () => libraryReply([owned(1)]));
+  writeValueSnapshots(paths);
+  const card = await value('估价 42');
+  assert.equal(card.steamName, 'New player');
+  assert.equal(card.avatarDataUri, tinyAvatar);
+  assert.deepEqual(avatars, [liveAvatar]);
+});
+
 test('估价 handles free-only and no-playtime libraries, partial results, unavailable art and long names', async t => {
   const { value } = await accountHarness(t, {
     fetchImageBuffer: async () => { throw new Error('offline'); },
