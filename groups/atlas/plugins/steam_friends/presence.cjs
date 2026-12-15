@@ -48,8 +48,10 @@ function deadline(parent, ms) {
 
 // One roster read per command/page/poll. Never retain or join by persona
 // name or numeric SteamID, and never query the service for individual users.
-async function selectedFriends(ctx, ids, parent, timeoutMs) {
-  const result = new Map();
+async function selectedFriends(ctx, ids, parent, timeoutMs = 1000) {
+  // A friend may have no usable presence yet. An unavailable roster must
+  // also stay distinguishable from a successful lookup with no matches.
+  const result = { profiles: new Map(), friendIds: null };
   const wanted = new Set(ids.filter(id => typeof id === "string" && fromSteamId64(id)));
   if (!wanted.size || parent?.aborted) return result;
   try {
@@ -62,28 +64,29 @@ async function selectedFriends(ctx, ids, parent, timeoutMs) {
       const id = row?.steamId;
       if (!wanted.has(id)) continue;
       if (seen.has(id)) {
-        result.delete(id); // Conflicting entries are not authoritative.
+        result.profiles.delete(id); // Conflicting entries are not authoritative.
         continue;
       }
       seen.add(id);
       const profile = friendProfile(row);
-      if (profile) result.set(id, profile);
+      if (profile) result.profiles.set(id, profile);
     }
+    result.friendIds = seen;
   } catch {
     // Service absent, offline, syncing, timed out or denied. No roster,
     // service errors or account identifiers are written to diagnostics.
-    result.clear();
+    result.profiles.clear();
   }
   return result;
 }
 
 function createPresenceReader(ctx, web, config = {}, resolveTitles = createTitleResolver(config)) {
-  const { friendsTimeoutMs = 1000, nameTimeoutMs = 1500 } = config;
+  const { friendsTimeoutMs, nameTimeoutMs = 1500 } = config;
   const enrich = createRichPresenceResolver(ctx, config);
   if (!web) return null; // Preserve Community-only fixtures.
-  return async (requested, signal, verified) => {
+  return async (requested, signal, verified, friends) => {
     const ids = [...new Set(requested)];
-    const profiles = await selectedFriends(ctx, ids, signal, friendsTimeoutMs);
+    const { profiles } = friends ?? await selectedFriends(ctx, ids, signal, friendsTimeoutMs);
     const unnamed = [...profiles.values()].filter(profile => profile.appId && !profile.gameName);
     await Promise.all([resolveTitles(unnamed.map(profile => profile.appId), signal), enrich(profiles, signal)]);
     const missing = ids.filter(id => {
@@ -117,4 +120,4 @@ function createPresenceReader(ctx, web, config = {}, resolveTitles = createTitle
   };
 }
 
-module.exports = { createPresenceReader };
+module.exports = { createPresenceReader, selectedFriends };
