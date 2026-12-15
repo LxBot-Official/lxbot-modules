@@ -1017,17 +1017,38 @@ function apply(ctx, config = {}) {
   }
 
   async function valueProfile(steamId64, parent) {
-    const signal = AbortSignal.any([parent, AbortSignal.timeout(2200)]);
-    const result = {};
+    const timeoutMs = config.valueProfileTimeoutMs ?? 6_000;
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]);
+    // Reserve the last second of the default budget for a snapshot avatar if Steam stalls.
+    const lookup = AbortSignal.any([signal, AbortSignal.timeout(Math.floor(timeoutMs * 5 / 6))]);
+    let live;
     try {
-      const profiles = await bounded(() => readSummaries([{ steamId64 }], signal), signal);
+      const profiles = await bounded(() => readSummaries([{ steamId64 }], lookup), lookup);
       const profile = profiles.get(steamId64);
-      if (profile?.ok && profile.steamId64 === steamId64) {
-        result.steamName = profile.steamName;
-        if (profile.avatarUrl) result.avatarDataUri = await bounded(() => imageCache.getAvatarDataUri(profile.avatarUrl, { signal }), signal);
-      }
+      if (profile?.ok && profile.steamId64 === steamId64) live = profile;
     } catch { parent.throwIfAborted(); }
-    return result;
+
+    async function avatar(url) {
+      if (!url || signal.aborted) return;
+      try {
+        return await bounded(() => imageCache.getAvatarDataUri(url, { signal, fallback: null }), signal);
+      } catch { parent.throwIfAborted(); }
+    }
+
+    let steamName = live?.steamName;
+    let avatarDataUri = await avatar(live?.avatarUrl);
+    if (!steamName || !avatarDataUri) {
+      let snapshot;
+      try {
+        const { snapshots } = loadState(getPaths().statePath);
+        snapshot = Object.values(snapshots).find(row => row?.steamId64 === steamId64);
+      } catch { /* A bad snapshot must not discard usable live fields. */ }
+      steamName ||= cleanText(snapshot?.steamName, 128);
+      if (!avatarDataUri && snapshot?.avatarUrl !== live?.avatarUrl) {
+        avatarDataUri = await avatar(snapshot?.avatarUrl);
+      }
+    }
+    return { steamName, avatarDataUri };
   }
 
   async function handleValue(session, input) {

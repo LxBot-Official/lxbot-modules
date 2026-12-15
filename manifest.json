@@ -150,7 +150,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "96217007c6a862b349b8976fc2873b8eb70a9d14f95b8d9e9a84d758ff72b4a4",
+      "version": "43b5a604ee7e036eb7fd313f487827c07f032cd9f1c576afb9d7226d562dfa82",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -164,11 +164,11 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "18471bbe0816d9564af90cb66f6572342201a8a49244c80776603d04641cb457",
-        "version": "96217007c6a862b349b8976fc2873b8eb70a9d14f95b8d9e9a84d758ff72b4a4"
+        "revision": "81660efeadcd37e821c791ecbaddac522e2146a5e73f98bc55be78b21cd163eb",
+        "version": "43b5a604ee7e036eb7fd313f487827c07f032cd9f1c576afb9d7226d562dfa82"
       },
       "files": {
-        "README.md": "2a0a8aa77b44c72b7436398ee6181c275e940220",
+        "README.md": "0065ee52165dcd310790d6a80506b5e621da4ba5",
         "accounts.cjs": "9581929fb44d24ffd57cb719c892a0fcd2db27bd",
         "card_fonts.cjs": "8047f94c707db096bf1267abaed2c8ff2b8836ec",
         "fonts/NOTICE.txt": "37f694ef5606236395be0bf889b8705d39ea2437",
@@ -198,7 +198,7 @@
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
         "itad.cjs": "85e371f9b313745bf4c26598ad68f7b8efaf71bd",
         "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
-        "main.cjs": "6cc9aed0e205d8e9e48963b465b5e09a99976837",
+        "main.cjs": "c56dda1152cb3b03199d88944905258754154fae",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
         "plugin.json": "544175a56f3096be40570d23f7219c3fc77442db",
         "poll.cjs": "d2d1c7265441ef6fd7244064817130cd3e228bdd",
@@ -208,7 +208,7 @@
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "2f90a23bd7339532a9e8820947b98ca8bfdb390d"
+        "test.cjs": "55a11c365ea2ec8dace57bde7459c5076592407a"
       }
     },
     "mcp/browser": {
