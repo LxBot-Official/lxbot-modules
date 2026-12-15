@@ -6,6 +6,7 @@ import { dishes, filters } from './menu.mjs';
 const limit = 200;
 const key = name => name.normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
 const builtin = new Set(dishes.map(item => key(item.name)));
+export const isBuiltin = name => builtin.has(key(name));
 
 export function validName(name) {
   return typeof name === 'string' && name.trim().length > 0 && [...name].length <= 30 &&
@@ -21,7 +22,8 @@ async function readMenu(file) {
     throw error;
   }
   const items = JSON.parse(raw);
-  const seen = new Set(builtin);
+  // A newly added built-in can overlap a pre-upgrade custom entry. Keep it editable.
+  const seen = new Set();
   if (!Array.isArray(items) || items.length > limit) throw Error('Invalid menu');
   for (const item of items) {
     if (!validName(item?.name) || !filters.has(item.category) || seen.has(key(item.name))) {
@@ -61,7 +63,7 @@ export function createStore(file = '/workspace/what-to-eat/custom.json') {
   return {
     read: () => pending.then(() => readMenu(file)),
     add: (name, category) => edit(items => {
-      if (builtin.has(key(name)) || items.some(item => key(item.name) === key(name))) {
+      if (isBuiltin(name) || items.some(item => key(item.name) === key(name))) {
         return { message: '菜单里已经有这道了。' };
       }
       if (items.length >= limit) return { message: '群菜单已满 200 道，先删一道吧。' };
@@ -70,7 +72,7 @@ export function createStore(file = '/workspace/what-to-eat/custom.json') {
     }),
     remove: name => edit(items => {
       const index = items.findIndex(item => key(item.name) === key(name));
-      if (index < 0) return { message: builtin.has(key(name)) ? '内置菜品不能删除。' : '群菜单里没有这道菜。' };
+      if (index < 0) return { message: isBuiltin(name) ? '内置菜品不能删除。' : '群菜单里没有这道菜。' };
       const [removed] = items.splice(index, 1);
       return { changed: true, message: `已删除「${removed.name}」。` };
     }),

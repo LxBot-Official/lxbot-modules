@@ -212,19 +212,21 @@
       }
     },
     "groups/atlas/plugins/what_to_eat": {
-      "version": "9521e09a87aef21ccbef30ec1e09727a56b2e21ce641f661d98f3ac1204a0435",
-      "files": {
-        "README.md": "8d1230b86a5c0d16ded7c96d140a9296fe4a0f07",
-        "main.mjs": "d1f5b62dc880c088680625c8adfdaf91c47444ba",
-        "menu.mjs": "74296cdc4c6e1a4bbb6a4cc27d74a0e68263a743",
-        "plugin.json": "65ef44fd9d066ecb1a2aa0b1fc51d06043f2789f",
-        "store.mjs": "b8e276c5bff00f813bb940d38515def7d0584162",
-        "test.mjs": "0b95ac9c915c32117e584fb533ef4add5d85a9e9"
-      },
+      "version": "a48e19a29ac9068ffde7138a6b2ec657a8f18a1479f90bc581311533590a69c1",
       "release": {
         "source": "standalone",
-        "revision": "8e794400f077a69cb693ea7776e9a1b691446b7dc49b6f2887ab213c6f77a4a1",
-        "version": "9521e09a87aef21ccbef30ec1e09727a56b2e21ce641f661d98f3ac1204a0435"
+        "revision": "8779f09161292a0253fd2a82c825117094a682a18c1c33f0f8789894ef2d3950",
+        "version": "a48e19a29ac9068ffde7138a6b2ec657a8f18a1479f90bc581311533590a69c1"
+      },
+      "files": {
+        "README.md": "e13281ff9b5a95c2f650c89d72df39ff73acfc61",
+        "main.mjs": "b9b65cc16380df7cf164c3ed81602b41422a14a6",
+        "menu.mjs": "998b06b298c1185340a6249a3736d2b37c977ad7",
+        "photos.mjs": "ecc940e9ce5b76c600d0884986bc9a47943806d9",
+        "photos.test.mjs": "0b3f6c50e533325dc08603cc843326102a3b11f4",
+        "plugin.json": "65ef44fd9d066ecb1a2aa0b1fc51d06043f2789f",
+        "store.mjs": "29b1089d3fa6d0f14144e6bc60212050e4046495",
+        "test.mjs": "8fc187ca1333e74d46667a8597b041bcb3e47112"
       }
     },
     "mcp/browser": {

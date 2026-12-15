@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createTestContext } from '@lxbot/plugin-sdk';
 import * as plugin from './main.mjs';
+import './photos.test.mjs';
 import { categories, dishes, filters, matches } from './menu.mjs';
 
 const at = clock => Date.parse(`2025-01-02T${clock}:00+08:00`);
 async function load(t, options = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'what-to-eat-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const config = { file: join(dir, 'custom.json'), now: () => at('12:00'), random: () => 0, ...options };
+  const config = { photo: null, cooldownMs: 0, file: join(dir, 'custom.json'), now: () => at('12:00'), random: () => 0, ...options };
   const ctx = await createTestContext();
   t.after(() => ctx.dispose());
   await ctx.load(plugin, config);
@@ -35,7 +36,8 @@ async function click(ctx, message, label, userId = 'one') {
 }
 function picks(message, category, count = 1) {
   const [head, ...rest] = message.text.split('\n');
-  assert.ok(rest.length <= 2);
+  assert.ok(rest.length <= 3);
+  assert.match(rest.at(-1), /^🎲 .*抽的$/u);
   const [label, body] = head.split(' · ');
   assert.equal(label, category);
   const names = body.split('、');
@@ -77,14 +79,14 @@ test('nine disjoint categories, all tags support five unique suggestions', async
   assert.equal(new Set(dishes.map(d => d.name)).size, dishes.length);
   for (const category of categories) {
     const n = dishes.filter(item => matches(category, item.category)).length;
-    assert.ok(n >= 12 && n <= 20);
+    assert.ok(n >= 12 && n <= 28);
   }
   for (const item of dishes) assert.equal(categories.filter(key => matches(key, item.category)).length, 1);
   for (const key of [...filters, '随便']) {
     const picked = picks(await send(ctx, `/吃什么 ${key} 5`), key, 5);
     for (const name of picked) assert.ok(matches(key, dishes.find(d => d.name === name).category));
   }
-  for (const [key, pattern] of [['面', /面$/], ['火锅', /火锅|涮羊肉/]]) {
+  for (const [key, pattern] of [['面', /面/], ['火锅', /火锅|涮羊肉/]]) {
     for (const name of picks(await send(ctx, `/吃什么 ${key} 5`), key, 5)) assert.match(name, pattern);
   }
   const drinks = picks(await send(ctx, '/吃什么 喝什么 5'), '饮品', 5);
@@ -202,4 +204,142 @@ test('malformed menu is preserved, recommendations still work and later edits re
   }
   await writeFile(file, '[]');
   assert.match((await send(ctx, '/吃什么 加 黑芝麻汤圆')).text, /已添加/);
+});
+
+test('affordable staples have a single place in the menu and participate in meal draws', () => {
+  const examples = [
+    '黄焖鸡米饭', '隆江猪脚饭', '沙县拌面蒸饺', '拼好饭随机盲盒', '便利店关东煮+饭团',
+    '肉夹馍', '土豆丝盖浇饭', '泡面加蛋加火腿肠', '酸辣粉', '广州炒河粉', '醋溜白菜',
+  ];
+  for (const name of examples) {
+    const found = dishes.filter(item => item.name === name);
+    assert.equal(found.length, 1, name);
+    for (const key of ['午餐', '晚餐']) assert.ok(matches(key, found[0].category));
+  }
+  assert.equal(dishes.filter(d => d.name === '煎饼果子').length, 1);
+});
+
+test('single picks via commands and each button return one photo in the same message', async t => {
+  const calls = [];
+  const { ctx } = await load(t, { photo: async name => {
+    calls.push(name);
+    return `/workspace/mock/${calls.length}.jpg`;
+  } });
+  function check(message, filter) {
+    const [name] = picks(message, filter);
+    assert.equal(calls.at(-1), name);
+    const images = message.elements.filter(e => e.type === 'image');
+    assert.deepEqual(images.map(e => e.attrs.path), [`/workspace/mock/${calls.length}.jpg`]);
+    return message;
+  }
+  check(await send(ctx, '/吃什么'), '午餐');
+  const meal = check(await send(ctx, '/吃什么 晚餐'), '晚餐');
+  const again = check(await click(ctx, meal, '再来一个'), '晚餐');
+  const all = check(await click(ctx, again, '全池随便'), '随便');
+  check(await click(ctx, all, '按餐段抽'), '午餐');
+  assert.equal(calls.length, 5);
+});
+
+test('multiple picks, including buttons, never even request a photo', async t => {
+  let calls = 0;
+  const { ctx } = await load(t, { photo: async () => { calls++; return '/workspace/mock.jpg'; } });
+  for (let n = 2; n <= 5; n++) {
+    const initial = await send(ctx, `/吃什么 早餐 ${n}`);
+    const again = await click(ctx, initial, '再来一组');
+    const all = await click(ctx, again, '全池随便');
+    const timed = await click(ctx, all, '按餐段抽');
+    for (const msg of [initial, again, all, timed]) assert.ok(!msg.elements.some(e => e.type === 'image'));
+  }
+  assert.equal(calls, 0);
+});
+
+test('missing or failed photo leaves the text and both buttons usable', async t => {
+  let calls = 0;
+  const { ctx } = await load(t, { photo: async () => { if (++calls === 1) throw Error('offline'); } });
+  const first = await send(ctx, '/吃什么 1');
+  const second = await click(ctx, first, '再来一个');
+  for (const msg of [first, second]) {
+    picks(msg, '午餐');
+    assert.deepEqual(msg.elements.map(e => e.type), ['text', 'button', 'button']);
+  }
+  assert.equal(calls, 2);
+});
+
+test('default cooldown is shared across users, buttons and pages, but isolated by conversation', async t => {
+  let clock = 0;
+  let calls = 0;
+  const { ctx } = await load(t, { now: () => clock, cooldownMs: undefined, photo: () => { calls++; } });
+  const msg = await send(ctx, '/吃什么 早餐');
+  const all = button(msg, '全池随便');
+  const room = { userId: 'two', conversationId: 'room' };
+  await ctx.button({ id: 'another-plugin', messageId: 'message' }, room);
+  await click(ctx, msg, '再来一个');
+  clock = 2499;
+  const sent = ctx.sent.length;
+  assert.deepEqual((await ctx.button(all, room)).messages, []);
+  assert.deepEqual((await ctx.button({ id: 'eat-page', payload: { page: 1 }, messageId: 'page' }, room)).messages, []);
+  assert.equal(ctx.sent.length, sent);
+  assert.equal(calls, 2);
+  picks(only(await ctx.button(all, { ...room, conversationId: 'other' })), '随便');
+  clock = 2500;
+  picks(only(await ctx.button(all, room)), '随便');
+  picks(await send(ctx, '/吃什么 晚餐'), '晚餐');
+});
+
+test('a rolling minute allows at most nine button replies plus the initial command', async t => {
+  let clock = 0;
+  const { ctx } = await load(t, { now: () => clock, cooldownMs: undefined });
+  const msg = await send(ctx, '/吃什么 早餐');
+  for (let i = 0; i < 9; i++) {
+    clock = 2500 * i;
+    await click(ctx, msg, '再来一个');
+  }
+  clock = 59_999;
+  assert.deepEqual((await ctx.button(button(msg, '再来一个'), { conversationId: 'room' })).messages, []);
+  assert.equal(ctx.sent.length, 10);
+  clock = 60_000;
+  await click(ctx, msg, '再来一个');
+});
+
+test('a new built-in overlapping an older custom dish leaves the rest of the menu usable', async t => {
+  const { ctx, file } = await load(t, { random: () => 0.999999 });
+  const before = [{ name: '土豆丝盖浇饭', category: '面' }, { name: '芋头焖鸭', category: '正餐' }];
+  await writeFile(file, JSON.stringify(before));
+  assert.match((await send(ctx, '/吃什么 列表')).text, /土豆丝盖浇饭.*\n.*芋头焖鸭/);
+  assert.deepEqual(picks(await send(ctx, '/吃什么 正餐'), '正餐'), ['芋头焖鸭']);
+  assert.ok(!picks(await send(ctx, '/吃什么 面 5'), '面', 5).includes('土豆丝盖浇饭'));
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), before);
+  assert.match((await send(ctx, '/吃什么 删除 土豆丝盖浇饭')).text, /已删除/);
+  assert.match((await send(ctx, '/吃什么 删除 土豆丝盖浇饭')).text, /内置/);
+});
+
+test('single and multiple picks display the current sender, including a different clicker', async t => {
+  const { ctx } = await load(t, { photo: async () => '/workspace/mock.jpg' });
+  for (const count of [1, 3]) {
+    let msg = only(await ctx.command(`/吃什么 晚餐 ${count}`, { userId: 'a', username: '小饭团' }));
+    assert.match(msg.text, /🎲 小饭团 抽的$/u);
+    assert.ok(!msg.elements.some(e => e.type === 'at'));
+    for (const [label, userId, name] of [
+      [count === 1 ? '再来一个' : '再来一组', 'b', '豆花'], ['全池随便', 'c', '小面'], ['按餐段抽', 'd', '烧麦'],
+    ]) {
+      msg = only(await ctx.button(button(msg, label), { sender: { userId, displayName: name } }));
+      assert.equal(msg.text.split('\n').at(-1), `🎲 ${name} 抽的`);
+      assert.doesNotMatch(msg.text, /小饭团/);
+      assert.equal(msg.elements.filter(e => e.type === 'image').length, count === 1 ? 1 : 0);
+    }
+  }
+});
+
+test('empty names fall back to a native mention of the actual sender, and nicknames stay on one line', async t => {
+  const { ctx } = await load(t);
+  const first = only(await ctx.command('/吃什么', { userId: 'sender-1', username: '  \n' }));
+  const second = only(await ctx.button(button(first, '再来一个'), { userId: 'sender-2', username: 'sender-2' }));
+  for (const [msg, id] of [[first, 'sender-1'], [second, 'sender-2']]) {
+    assert.deepEqual(msg.elements.filter(e => e.type === 'at').map(e => e.attrs.id), [id]);
+    assert.ok(!msg.text.includes(id));
+    picks(msg, '午餐');
+  }
+  const safe = only(await ctx.command('/吃什么', { username: '阿米\n<@123>[点我](link)' }));
+  assert.equal(safe.text.split('\n').at(-1), '🎲 阿米 ＜＠123＞［点我］(link) 抽的');
+  assert.ok(!safe.elements.some(e => e.type === 'at'));
 });
