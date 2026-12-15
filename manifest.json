@@ -211,6 +211,22 @@
         "test.cjs": "55a11c365ea2ec8dace57bde7459c5076592407a"
       }
     },
+    "groups/atlas/plugins/what_to_eat": {
+      "version": "9521e09a87aef21ccbef30ec1e09727a56b2e21ce641f661d98f3ac1204a0435",
+      "files": {
+        "README.md": "8d1230b86a5c0d16ded7c96d140a9296fe4a0f07",
+        "main.mjs": "d1f5b62dc880c088680625c8adfdaf91c47444ba",
+        "menu.mjs": "74296cdc4c6e1a4bbb6a4cc27d74a0e68263a743",
+        "plugin.json": "65ef44fd9d066ecb1a2aa0b1fc51d06043f2789f",
+        "store.mjs": "b8e276c5bff00f813bb940d38515def7d0584162",
+        "test.mjs": "0b95ac9c915c32117e584fb533ef4add5d85a9e9"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "8e794400f077a69cb693ea7776e9a1b691446b7dc49b6f2887ab213c6f77a4a1",
+        "version": "9521e09a87aef21ccbef30ec1e09727a56b2e21ce641f661d98f3ac1204a0435"
+      }
+    },
     "mcp/browser": {
       "version": "ba2dd0daa80819d5e5c7d84ffd35ed04f679c5e31af9cc9bc30bd890ce2a2eb3",
       "dependencies": [
