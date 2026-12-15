@@ -659,11 +659,12 @@ function apply(ctx, config = {}) {
     typeof config.renderNotifyCard === "function" ? config.renderNotifyCard : renderNotifyCard;
 
   const resolveTitles = createTitleResolver({
-    fetchStore: config.fetchStore,
+    fetchStore: config.fetchStore, fetchTitle: config.fetchTitle,
     titleTimeoutMs: config.titleTimeoutMs,
     now: nowFn,
   });
   const { estimateLibrary, lookupPrice } = createPricing(ctx, {
+    cachedTitleId: resolveTitles.cachedId,
     fetchItad: config.fetchItad, itadTimeoutMs: config.itadTimeoutMs, itadBudgetMs: config.itadBudgetMs, fetchSearch: config.fetchSearch,
     now: nowFn, getPaths, formatDuration, fetchPrices: config.fetchPrices,
     fetchStoreItems: config.fetchStoreItems, storeItemsTimeoutMs: config.storeItemsTimeoutMs,

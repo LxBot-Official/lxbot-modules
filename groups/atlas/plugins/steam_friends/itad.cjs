@@ -2,7 +2,6 @@
 
 const { bounded, defaultFetchText, mapWithConcurrency, normalizeAppId } = require("./steam_profile.cjs");
 const { cleanText } = require("./player_summaries.cjs");
-const { knownTitleId } = require("./game_titles.cjs");
 
 const BATCH = 200;
 const PRICES = "/games/prices/v3?country=CN&shops=61";
@@ -26,7 +25,7 @@ function parseQuote(row) {
   return { steamLow, allLow };
 }
 
-function createItad({ fetchItad = globalThis.fetch, itadTimeoutMs = 6000, now = Date.now, fetchSearch = defaultFetchText }) {
+function createItad({ fetchItad = globalThis.fetch, itadTimeoutMs = 6000, now = Date.now, fetchSearch = defaultFetchText, cachedTitleId }) {
   let retryAfter = 0;
   async function request(path, parent, ids) {
     if (now() < retryAfter) return null;
@@ -95,7 +94,7 @@ function createItad({ fetchItad = globalThis.fetch, itadTimeoutMs = 6000, now = 
   }
 
   async function findGame(query, signal) {
-    const id = normalizeAppId(query) || knownTitleId(query);
+    const id = normalizeAppId(query) || cachedTitleId?.(query);
     if (id) {
       const data = await request(`/games/lookup/v1?appid=${id}`, signal);
       const game = data?.found && data.game;
