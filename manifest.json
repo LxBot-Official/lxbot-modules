@@ -150,7 +150,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "f9b34d6be4351bf95ef555223feb7b340ec11dd9981ad2a713ac2fadc19ced21",
+      "version": "2348bc0019999dd512628e982bd379a70a36de6f0a20c5779254a547b15d6b32",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -164,11 +164,11 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "a029d7aba3be18abbb1a9df71dc20f5fda9642258cecf5feb04e5bd1fbdd198b",
-        "version": "f9b34d6be4351bf95ef555223feb7b340ec11dd9981ad2a713ac2fadc19ced21"
+        "revision": "0d0fbd4bebca8726fe17518c78975fa3a615c5c43736ed079a2ce9df0d80412d",
+        "version": "2348bc0019999dd512628e982bd379a70a36de6f0a20c5779254a547b15d6b32"
       },
       "files": {
-        "README.md": "141d1c0a483ea5a394284f386111fad683be012f",
+        "README.md": "016ad39b9ee8314e8eb7327001525ab73bcd8a8e",
         "accounts.cjs": "9581929fb44d24ffd57cb719c892a0fcd2db27bd",
         "card_fonts.cjs": "8047f94c707db096bf1267abaed2c8ff2b8836ec",
         "fonts/NOTICE.txt": "37f694ef5606236395be0bf889b8705d39ea2437",
@@ -197,7 +197,7 @@
         "game_titles.cjs": "995bdc6a2090019916624a01b8b8d7901cf25443",
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
         "itad.cjs": "85e371f9b313745bf4c26598ad68f7b8efaf71bd",
-        "library_value.cjs": "64f007e411016b1dcc49d6dea327b294a1064ace",
+        "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
         "main.cjs": "c87f0d1bf62bf0731dc1894b2fe7290bc6c3a669",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
         "plugin.json": "a96c69e7d53c84fe39caca6536eb7fd6427706a9",
@@ -208,7 +208,7 @@
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "b42b7c4007c82fe9e19e9f8d2c36e7352e49b5e6"
+        "test.cjs": "319ea799b848834cab0d59a088fdb3e6bf8716ba"
       }
     },
     "mcp/browser": {
