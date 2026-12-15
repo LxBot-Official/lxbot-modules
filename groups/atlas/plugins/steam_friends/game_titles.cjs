@@ -199,4 +199,10 @@ async function localizedCovers(urls, imageCache, parent, timeoutMs = 3000, concu
   return covers;
 }
 
-module.exports = { boundedBatch, createTitleResolver, displayEvent, displayName, displayCapsule, localizedCovers };
+function knownTitleId(title) {
+  for (const [id, name] of aliases) if (name === title) return id;
+  for (const [id, info] of verified) if (info.name === title) return id;
+  return null;
+}
+
+module.exports = { knownTitleId, boundedBatch, createTitleResolver, displayEvent, displayName, displayCapsule, localizedCovers };

@@ -1,5 +1,6 @@
 "use strict";
 
+const { createItad } = require("./itad.cjs");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
 const { bounded, defaultFetchText, normalizeAppId } = require("./steam_profile.cjs");
@@ -49,6 +50,17 @@ function validPrice(price) {
     Number.isSafeInteger(price.final) && price.final >= 0;
 }
 
+function validLow(value) {
+  return value === null || (Number.isSafeInteger(value) && value >= 0);
+}
+
+// Keep legacy { at, price } entries available as a backup. Missing source or
+// malformed history fields trigger a refresh even before the old price expires.
+function needsItad(row, now) {
+  if (row?.source === "steam") return now - (row.checkedAt ?? row.at) >= 15 * 60_000;
+  return row?.source !== "itad" || !row.price || !validLow(row.price.steamLow) || !validLow(row.price.allLow);
+}
+
 function readCache(file, now) {
   const cache = new Map();
   try {
@@ -68,14 +80,21 @@ function parsePrice(row) {
   return { initial: price.initial, final: price.final };
 }
 
-function createPriceReader({ now, getPaths, fetchPrices = defaultFetchText, priceDelayMs = 250, priceTimeoutMs = 6000 }) {
+function createPriceReader(itad, { now, getPaths, fetchPrices = defaultFetchText, priceDelayMs = 250,
+    priceTimeoutMs = 6000, itadBudgetMs = 36_000 }) {
   // Pace store calls across simultaneous queries. Only store traffic queues up,
   // never presence polling, RPCs or reads that are satisfied by disk alone.
   let queue = Promise.resolve();
   let nextRequest = 0;
   let retryAfter = 0;
   const recent = new Map();
-  async function batch(ids, prices, updates, signal) {
+  function save(id, row, prices, updates) {
+    prices.set(id, row);
+    updates.set(id, row);
+    recent.set(id, row);
+    if (recent.size > 4096) recent.delete(recent.keys().next().value);
+  }
+  async function batch(ids, prices, updates, partial, signal) {
     signal.throwIfAborted();
     for (const id of ids) {
       const row = recent.get(id);
@@ -96,11 +115,8 @@ function createPriceReader({ now, getPaths, fetchPrices = defaultFetchText, pric
       for (const id of missing) {
         const price = parsePrice(response[id]);
         if (price === undefined) continue;
-        const row = { at: now(), price };
-        prices.set(id, row);
-        updates.set(id, row);
-        recent.set(id, row);
-        if (recent.size > 4096) recent.delete(recent.keys().next().value);
+        const history = partial.get(id) || { steamLow: null, allLow: null };
+        save(id, { at: now(), source: "steam", price: price && { ...price, ...history } }, prices, updates);
         found++;
       }
       if (!found && !missing.some(id => response[id]?.success === false)) return "返回异常";
@@ -119,18 +135,41 @@ function createPriceReader({ now, getPaths, fetchPrices = defaultFetchText, pric
   return async (games, parent) => {
     const file = path.join(path.dirname(getPaths().dataPath), "price-cache.json");
     const prices = readCache(file, now());
-    const pending = games.map(game => game.id).filter(id => !prices.has(id));
-    const updates = new Map();
+    const updates = new Map(), partial = new Map();
     // Leave room for RPC, store art, rendering and delivery within the 90 s plugin run.
     const signal = AbortSignal.any([parent, AbortSignal.timeout(60_000)]);
+    // Bound ITAD separately so even a stalled gateway leaves time for Steam.
+    const primary = AbortSignal.any([signal, AbortSignal.timeout(itadBudgetMs)]);
+    const wanted = games.filter(game => needsItad(prices.get(game.id), now()));
+    try {
+      await itad.read(wanted, primary, ({ id }, price) => {
+        if (primary.aborted) return;
+        if (validPrice(price)) save(id, { at: now(), source: "itad", price }, prices, updates);
+        else partial.set(id, price);
+      });
+    } catch { parent.throwIfAborted(); }
+    // Recheck Steam fallback prices after a short cooldown. Preserve their
+    // original age even when ITAD is still missing the corresponding games.
+    for (const { id } of wanted) {
+      const row = prices.get(id);
+      if (row?.source !== "steam") continue;
+      const low = partial.get(id), price = row.price;
+      save(id, { ...row, checkedAt: now(), price: price && {
+        ...price, steamLow: low?.steamLow ?? price.steamLow, allLow: low?.allLow ?? price.allLow,
+      } }, prices, updates);
+    }
+    const pending = wanted.map(game => game.id).filter(id => !prices.has(id));
     let problem;
     try {
+      let failures = 0;
       for (let i = 0; i < pending.length; i += BATCH) {
         const ids = pending.slice(i, i + BATCH);
-        const work = queue.then(() => batch(ids, prices, updates, signal));
+        const work = queue.then(() => batch(ids, prices, updates, partial, signal));
         queue = work.catch(() => {});
-        problem = await bounded(() => work, signal);
-        if (problem) break;
+        const failure = await bounded(() => work, signal);
+        if (failure) problem = failure;
+        failures = failure ? failures + 1 : 0;
+        if (failure === "限流" || failures >= 2) break;
       }
     } catch {
       parent.throwIfAborted();
@@ -141,13 +180,19 @@ function createPriceReader({ now, getPaths, fetchPrices = defaultFetchText, pric
         await withStoreLock(file, parent, () => {
           const merged = readCache(file, now());
           for (const [id, row] of updates) {
-            if (!merged.has(id) || merged.get(id).at <= row.at) merged.set(id, row);
+            const previous = merged.get(id);
+            if (previous?.source === "itad" && row.source === "steam") continue;
+            if (!previous || previous.at <= row.at || row.source === "itad" && previous.source !== "itad") merged.set(id, row);
           }
           atomicWriteJson(file, Object.fromEntries(merged));
         });
       } catch { parent.throwIfAborted(); }
     }
-    for (const game of games) game.price = prices.get(game.id)?.price;
+    for (const game of games) {
+      const row = prices.get(game.id);
+      game.price = row?.price;
+      if (game.price && !row.source && partial.has(game.id)) game.price = { ...game.price, ...partial.get(game.id) };
+    }
     if (!problem && games.some(game => game.price === undefined)) problem = "部分游戏未返回有效国区价格";
     return problem;
   };
@@ -204,11 +249,24 @@ function createStoreReader({ now, fetchStoreItems = defaultFetchText, storeItems
   };
 }
 
-function createLibraryEstimator(ctx, options) {
-  const readPrices = createPriceReader(options);
+function createPricing(ctx, options) {
+  const itad = createItad(options);
+  const readPrices = createPriceReader(itad, options);
   const readStore = createStoreReader(options);
   const duration = minutes => minutes ? options.formatDuration(minutes * 60_000) : "0 分钟";
-  return async (steamid, signal) => {
+  async function lookupPrice(input, parent) {
+    const query = cleanText(input, 128);
+    if (!query || (/^\d+$/.test(query) && !normalizeAppId(query))) return "用法 /steam 查价 <游戏名或 AppID>";
+    const signal = AbortSignal.any([parent, AbortSignal.timeout(30_000)]);
+    try {
+      const game = await itad.findGame(query, signal);
+      if (!game) return "暂未找到这款游戏，可改用英文名或 Steam AppID。";
+      if (game.id) await readPrices([game], signal);
+      if (validPrice(game.price)) return game;
+    } catch { parent.throwIfAborted(); }
+    return "暂时查不到这款游戏的 Steam 国区价格，请稍后再试。";
+  }
+  async function estimateLibrary(steamid, signal) {
     const library = await ownedGames(ctx, steamid, signal);
     signal.throwIfAborted();
     if (typeof library === "string") return library;
@@ -228,15 +286,19 @@ function createLibraryEstimator(ctx, options) {
     const free = games.filter(g => g.free || g.price?.initial === 0).length;
     const unpriced = games.length - priced.length - free;
     const sum = key => priced.length || !unpriced ? priced.reduce((n, g) => n + g.price[key], 0) : null;
+    const lows = priced.map(game => game.price.steamLow).filter(value => value != null && validLow(value));
     const notices = [];
     if (partial) notices.push("Steam 返回的游戏列表不完整，仅统计可读取的游戏。");
-    if (problem) notices.push(`Steam 商店${problem}，仅统计已查到的价格，请稍后再试。`);
+    if (problem === "部分游戏未返回有效国区价格") notices.push(`${problem}，合计仅包含已查到的项目。`);
+    else if (problem) notices.push(`Steam 商店${problem}，仅统计已查到的价格，请稍后再试。`);
     return {
       total: games.length, paid: priced.length, free, unpriced,
+      lowCount: lows.length, steamLow: lows.length ? lows.reduce((sum, price) => sum + price, 0) : null,
       initial: sum("initial"), final: sum("final"), duration: duration(games.reduce((n, g) => n + g.minutes, 0)),
       expensive, longest, notices,
     };
-  };
+  }
+  return { estimateLibrary, lookupPrice };
 }
 
-module.exports = { createLibraryEstimator };
+module.exports = { createPricing };
