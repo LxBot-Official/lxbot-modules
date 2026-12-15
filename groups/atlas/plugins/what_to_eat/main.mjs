@@ -1,12 +1,14 @@
 import { h } from '@lxbot/plugin-sdk';
 import { categories, choose, dishes, filters, matches, mealAt, resolveFilter } from './menu.mjs';
-import { createStore, validName } from './store.mjs';
+import { createPhotos } from './photos.mjs';
+import { createStore, isBuiltin, validName } from './store.mjs';
 
 const menuHint = `分类有${categories.join('、')}。\n也能选午餐、晚餐、面、粉、粥、火锅、烧烤、日料、韩餐、西餐、轻食、饮品、奶茶、咖啡、甜点。`;
 const help = [
   '/吃什么 按北京时间选餐，想多抽就试试 /吃什么 晚餐 3（1–5 个）',
   '/吃什么 随便 抽全池，/吃什么 喝什么 只抽饮品。',
   menuHint,
+  '单抽会用菜名搜百度图片，连点按钮需间隔 2.5 秒。',
   '/吃什么 添加 菜名 [分类]，省略分类放进正餐。菜名含空格时加双引号。',
   '/吃什么 删除 菜名　/吃什么 列表 [页码]',
 ].join('\n');
@@ -28,6 +30,19 @@ function listMenu(items, page) {
   return result;
 }
 
+function withDrawer(text, session) {
+  // Use the current session, never the author of the card or its button payload.
+  const name = (session.sender?.displayName || session.username || '')
+    .replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim();
+  if (!name || name === session.userId) {
+    return session.userId ? [`${text}\n🎲 `, h.at(session.userId), ' 抽的'] : `${text}\n🎲 匿名饭搭子抽的`;
+  }
+  // Keep nicknames on one line and prevent mentions or links in Markdown cards.
+  const label = [...name].slice(0, 32).join('').replace(/[@<>[\]`*_~\\|]/g,
+    char => String.fromCharCode(char.charCodeAt(0) + 0xfee0));
+  return `${text}\n🎲 ${label} 抽的`;
+}
+
 function comment(category) {
   if (category === '奶茶') return '小料想加哪样就加哪样。';
   if (matches('饮品', category)) return '喝两口，歇五分钟。';
@@ -40,15 +55,19 @@ function comment(category) {
   return '今天就吃这个吧。';
 }
 
-export function apply(ctx, { file, now = Date.now, random = Math.random } = {}) {
+export function apply(ctx, {
+  file, now = Date.now, random = Math.random, photo = createPhotos(), cooldownMs = 2500,
+} = {}) {
   const store = createStore(file);
   const history = new Map();
+  const clicks = new Map();
 
   async function draw(session, filter, count) {
     if (filter !== '随便' && !filters.has(filter)) return invalidCategory;
     if (!Number.isInteger(count) || count < 1 || count > 5) return invalidCount;
     const custom = await store.read().catch(() => null);
-    const pool = dishes.concat(custom ?? []).filter(item => matches(filter, item.category));
+    const extras = (custom ?? []).filter(item => !isBuiltin(item.name));
+    const pool = dishes.concat(extras).filter(item => matches(filter, item.category));
     const user = JSON.stringify([session.conversationId, session.userId]);
     const recent = history.get(user) ?? [];
     const picked = choose(pool, count, recent, random);
@@ -60,7 +79,16 @@ export function apply(ctx, { file, now = Date.now, random = Math.random } = {}) 
     const tip = count === 1 ? comment(picked[0].category) : '拿不定主意就选第一份。';
     const text = `${filter} · ${names.join('、')}\n${tip}` + (custom ? '' : '\n群菜单暂时读不了，这次只抽内置菜。');
     const all = filter === '随便';
-    return [text,
+    let image;
+    if (names.length === 1 && photo) {
+      try {
+        const path = await photo(names[0]);
+        if (path) image = h.image(path);
+      } catch {
+        // An unavailable photo must never suppress the recommendation or its buttons.
+      }
+    }
+    return [withDrawer(text, session), image,
       h.button(count === 1 ? '再来一个' : '再来一组', 'eat-again', { payload: { filter, count }, primary: true }),
       h.button(all ? '按餐段抽' : '全池随便', all ? 'eat-now' : 'eat-all', { payload: { count } }),
     ];
@@ -100,10 +128,22 @@ export function apply(ctx, { file, now = Date.now, random = Math.random } = {}) 
     });
 
   ctx.on('button', (event, session) => {
+    if (!['eat-again', 'eat-all', 'eat-now', 'eat-page'].includes(event.id)) return;
+    const time = now();
+    if (cooldownMs > 0) {
+      const room = session.conversationId;
+      const times = (clicks.get(room) ?? []).filter(t => time - t < 60_000);
+      // Reserve a slot for the initial command. Claim the click before any async work.
+      if (times.length >= 9 || (times.length && time - times.at(-1) < cooldownMs)) return;
+      times.push(time);
+      clicks.delete(room);
+      clicks.set(room, times);
+      if (clicks.size > 1024) clicks.delete(clicks.keys().next().value);
+    }
     const { filter, count, page } = event.payload ?? {};
     if (event.id === 'eat-again') return draw(session, filter, count);
     if (event.id === 'eat-all') return draw(session, '随便', count);
-    if (event.id === 'eat-now') return draw(session, mealAt(now()), count);
+    if (event.id === 'eat-now') return draw(session, mealAt(time), count);
     if (event.id === 'eat-page') return showPage(page);
   });
 }
