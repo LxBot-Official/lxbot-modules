@@ -1,0 +1,6 @@
+{
+  "name": "what_to_eat",
+  "description": "随机决定今天吃什么",
+  "entry": "main.mjs",
+  "test": "test.mjs"
+}
