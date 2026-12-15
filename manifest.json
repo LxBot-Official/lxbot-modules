@@ -59,6 +59,21 @@
         "test.cjs": "049f1c2bc41c1952927aef7ef80edadf990620be"
       }
     },
+    "groups/atlas/plugins/github_sub": {
+      "version": "907346282caa28af8197115a853056832a6a66eeddd852cc968b9b53e6cde4bf",
+      "files": {
+        "README.md": "53a15cd33b46bbba8f9c4b0d2e061a610aa23c85",
+        "github.mjs": "4584dae2995ff177db5fc172703d0c1ce51a6943",
+        "main.mjs": "64ccdcda12d751ad6610edfdb8744e3aaaec6648",
+        "plugin.json": "2fd7f763cb3af4184ac042591f7edc58e2af6ea1",
+        "test.mjs": "0cd5fa626cfe8e211712a0582b001ef10f68932d"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "3c4fd5effa217c3b7d24c4d43f1cb48a2a53d4076cabe83e8b019af415e80180",
+        "version": "907346282caa28af8197115a853056832a6a66eeddd852cc968b9b53e6cde4bf"
+      }
+    },
     "groups/atlas/plugins/image_tools": {
       "version": "3e30ccf087ca9ad7a9f8caf0a67364f1f143ff516a6dbe3e30513fd9654b3a8a",
       "dependencies": [

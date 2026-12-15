@@ -1,0 +1,6 @@
+{
+  "name": "github_sub",
+  "description": "订阅 GitHub 公开仓库更新",
+  "entry": "main.mjs",
+  "test": "test.mjs"
+}
