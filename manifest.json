@@ -61,17 +61,17 @@
     },
     "groups/atlas/plugins/github_sub": {
       "version": "907346282caa28af8197115a853056832a6a66eeddd852cc968b9b53e6cde4bf",
+      "release": {
+        "source": "standalone",
+        "revision": "3c4fd5effa217c3b7d24c4d43f1cb48a2a53d4076cabe83e8b019af415e80180",
+        "version": "907346282caa28af8197115a853056832a6a66eeddd852cc968b9b53e6cde4bf"
+      },
       "files": {
         "README.md": "53a15cd33b46bbba8f9c4b0d2e061a610aa23c85",
         "github.mjs": "4584dae2995ff177db5fc172703d0c1ce51a6943",
         "main.mjs": "64ccdcda12d751ad6610edfdb8744e3aaaec6648",
         "plugin.json": "2fd7f763cb3af4184ac042591f7edc58e2af6ea1",
         "test.mjs": "0cd5fa626cfe8e211712a0582b001ef10f68932d"
-      },
-      "release": {
-        "source": "standalone",
-        "revision": "3c4fd5effa217c3b7d24c4d43f1cb48a2a53d4076cabe83e8b019af415e80180",
-        "version": "907346282caa28af8197115a853056832a6a66eeddd852cc968b9b53e6cde4bf"
       }
     },
     "groups/atlas/plugins/image_tools": {
@@ -165,7 +165,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "43b5a604ee7e036eb7fd313f487827c07f032cd9f1c576afb9d7226d562dfa82",
+      "version": "e2ff3098802da1bc0468c79a469f929bef8024789dbebef7dfd46c1012a59e54",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -179,11 +179,11 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "81660efeadcd37e821c791ecbaddac522e2146a5e73f98bc55be78b21cd163eb",
-        "version": "43b5a604ee7e036eb7fd313f487827c07f032cd9f1c576afb9d7226d562dfa82"
+        "revision": "4fd2017048facd4a0532172335c416b3db149cfdda9ea3d1d0313276faa63f6e",
+        "version": "e2ff3098802da1bc0468c79a469f929bef8024789dbebef7dfd46c1012a59e54"
       },
       "files": {
-        "README.md": "0065ee52165dcd310790d6a80506b5e621da4ba5",
+        "README.md": "abcaf2e113ffccc0f8db0fafb044f77d304d0f8e",
         "accounts.cjs": "9581929fb44d24ffd57cb719c892a0fcd2db27bd",
         "card_fonts.cjs": "8047f94c707db096bf1267abaed2c8ff2b8836ec",
         "fonts/NOTICE.txt": "37f694ef5606236395be0bf889b8705d39ea2437",
@@ -209,11 +209,11 @@
         "fonts/OFL-STIX.txt": "11b7b8e8892a6ec8fbe709cc10fa7a12d53a4501",
         "fonts/RadicalExtension.woff2": "84866c0bc5dc65c8dcca53c6448a64a3777cc2e7",
         "fonts/index.json": "e68e649b4bef71423b583cb09c792b4ef95478ed",
-        "game_titles.cjs": "995bdc6a2090019916624a01b8b8d7901cf25443",
+        "game_titles.cjs": "dcc7603a93f292979157be84c417aa428b774d12",
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
-        "itad.cjs": "85e371f9b313745bf4c26598ad68f7b8efaf71bd",
+        "itad.cjs": "f2f95a29a3c39dfeb23a37a705a80b36a82919e8",
         "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
-        "main.cjs": "c56dda1152cb3b03199d88944905258754154fae",
+        "main.cjs": "a8a37f183c0bba06a9204bd4885c06d8c6e56c47",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
         "plugin.json": "544175a56f3096be40570d23f7219c3fc77442db",
         "poll.cjs": "d2d1c7265441ef6fd7244064817130cd3e228bdd",
@@ -223,7 +223,7 @@
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "55a11c365ea2ec8dace57bde7459c5076592407a"
+        "test.cjs": "5688765f3dd54f2c17c69d2e45cb363d0a51506a"
       }
     },
     "groups/atlas/plugins/what_to_eat": {

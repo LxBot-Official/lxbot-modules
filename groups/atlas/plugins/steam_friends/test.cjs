@@ -50,9 +50,12 @@ function storeReply(id, name, steam_appid = Number(id)) {
 
 async function storeFixture(url) {
   const id = new URL(url).searchParams.get("appids");
-  const names = { 570: "Dota 2", 730: "Counter-Strike 2", 367520: "Hollow Knight",
+  const names = { 570: "刀塔2", 730: "反恐精英2", 367520: "空洞骑士", 4150720: "酒鬼女神的酒诡", 2835570: "恶魔轮盘",
     1245620: "艾尔登法环", 2358720: "黑神话：悟空", 42: "Steam Test Game" };
-  return storeReply(id, names[id]);
+  const folder = id === "4150720" ? "a".repeat(40) + "/" : "";
+  const capsule_image = ["4150720", "2835570"].includes(id) ?
+    `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${id}/${folder}capsule_231x87_schinese.jpg?t=17` : null;
+  return JSON.stringify({ [id]: { success: true, data: { steam_appid: Number(id), name: names[id], capsule_image } } });
 }
 const { parseSteamIdentifier, decodeSteamInviteCode, inviteUrlFor, STEAM_ID64_BASE } = require("./steam_id.cjs");
 const {
@@ -2056,6 +2059,7 @@ async function pollingHarness(t, { steam, paths = makeTmpPaths(t), config = {}, 
   if (steam) await runtime.loadPlugin({ name: "steam_fixture", scope: "global", revision }, steamProvider(steam));
   h.fork = await runtime.loadPlugin({ name: "steam_friends", scope: "conversation", revision }, steamPlugin, {
     ...paths,
+    fetchStore: storeFixture, fetchTitle: emptyTitleSearch,
     pollIntervalMs: INTERVAL, // existing three-minute transition fixtures
     now: () => time.now,
     renderStatusCard: async () => ({ png: TINY_PNG }),
@@ -2466,7 +2470,7 @@ test("offline SDK delivers real PNGs for a status command and a merged wake with
   const storeImage = "https://shared.fastly.steamstatic.com/apps/42/capsule_231x87.jpg";
   await harness.load(steamPlugin, {
     ...paths, now: () => now,
-    fetchStore: storeFixture,
+    fetchStore: storeFixture, fetchTitle: emptyTitleSearch,
     fetchImageBuffer: async () => TINY_PNG,
     fetchProfile: async steamId64 => {
       const playing = steamId64.endsWith("1") === changed;
@@ -2550,10 +2554,190 @@ test("AppID extraction stays within current Steam game metadata, including older
   assert.equal((await fetcher.fetchProfile("76561198083722517")).appId, null);
 });
 
-test("verified CN titles cover the supplied switch, legacy stop and non-Steam boundaries without a request", async () => {
+function wikiRow(lang, value, alias = false, qid = "Q123") {
+  const predicate = alias ? "http://www.w3.org/2004/02/skos/core#altLabel" : "http://www.w3.org/2000/01/rdf-schema#label";
+  return { item: { value: `http://www.wikidata.org/entity/${qid}` }, p: { value: predicate }, name: { "xml:lang": lang, value } };
+}
+const wikiResponse = (...bindings) => Response.json({ results: { bindings } });
+const emptyTitleSearch = async url => new URL(url).hostname === "api.bgm.tv" ? Response.json({ data: [] }) : wikiResponse();
+
+test("formerly mapped apps have no built-in names or capsules and Steam Chinese titles short-circuit lookups", async () => {
+  const ids = [4150720, 2835570, 367520, 413150, 105600, 570, 2379780, 620, 730, 1145360];
+  const requests = [], fallbacks = [];
+  const resolve = createTitleResolver({ fetchStore: async url => {
+    const id = new URL(url).searchParams.get("appids");
+    requests.push(Number(id));
+    return storeReply(id, `动态标题 ${id}`);
+  }, fetchTitle: async url => { fallbacks.push(url); return emptyTitleSearch(url); } });
+  for (const id of ids) assert.equal(resolve.cachedName(String(id)), null);
+  const result = await resolve(ids);
+  assert.deepEqual(requests, ids);
+  assert.deepEqual(fallbacks, []);
+  for (const id of ids) {
+    assert.equal(result.get(String(id)).name, `动态标题 ${id}`);
+    assert.equal(result.get(String(id)).capsule, null);
+  }
+  const untranslated = createTitleResolver({ fetchStore: async url => storeReply(new URL(url).searchParams.get("appids"), "Unknown Game"), fetchTitle: emptyTitleSearch });
+  await untranslated(ids);
+  for (const id of ids) assert.equal(untranslated.cachedName(String(id)), "Unknown Game");
+});
+
+test("exact P1733 match ranks Simplified labels and aliases, shares active lookups and expires at seven days", async () => {
   const calls = [];
-  const titles = await createTitleResolver({ fetchStore: async url => calls.push(url) })([4150720, 2835570, null]);
-  assert.deepEqual(calls, []);
+  let now = 0;
+  const rows = [wikiRow("zh", "通用名稱"), wikiRow("zh-hans", "备选", true), wikiRow("zh-cn", "DELTARUNE"),
+    wikiRow("zh-cn", "不安全\u202e名称", true), wikiRow("zh-cn", "三角符文", true)];
+  const resolve = createTitleResolver({ now: () => now, fetchStore: async () => storeReply(1671210, "DELTARUNE"),
+    fetchTitle: async (url, opts) => { calls.push([new URL(url), opts]); return wikiResponse(...rows); } });
+  const [a,b] = await Promise.all([resolve([1671210, "1671210"]), resolve([1671210])]);
+  assert.equal(a.get("1671210").name, "三角符文");
+  assert.equal(b.get("1671210").storeName, "DELTARUNE");
+  assert.equal(resolve.cachedId("三角符文"), "1671210");
+  const [[url, opts]] = calls;
+  assert.equal(url.origin + url.pathname, "https://query.wikidata.org/sparql");
+  assert.match(url.searchParams.get("query"), /wdt:P1733 "1671210"/);
+  assert.doesNotMatch(url.searchParams.get("query"), /DELTARUNE/);
+  assert.equal(opts.method, "GET");
+  assert.match(opts.headers["User-Agent"], /github.com\/LxBot-Official/);
+  now = 7 * 86400_000 - 1;
+  await resolve([1671210]);
+  assert.equal(calls.length, 1);
+  now++;
+  assert.equal(resolve.cachedId("三角符文"), null);
+  rows.push(wikiRow("zh-hans", "简体标签"));
+  assert.equal((await resolve([1671210])).get("1671210").name, "简体标签");
+  now *= 2;
+  rows.push(wikiRow("zh-cn", "大陆标签"));
+  assert.equal((await resolve([1671210])).get("1671210").name, "大陆标签");
+});
+
+test("generic Wikidata labels use zh-cn conversion and retain the label if conversion is unavailable", async () => {
+  for (const convert of [true, false]) {
+    const calls = [];
+    let now = 0;
+    const resolve = createTitleResolver({ now: () => now, fetchStore: async () => storeReply(367520, "Hollow Knight"),
+      fetchTitle: async url => {
+        calls.push(new URL(url));
+        if (calls.at(-1).hostname === "query.wikidata.org") return wikiResponse(wikiRow("zh", "空洞騎士"));
+        if (!convert && calls.length === 2) throw Error("unavailable");
+        return Response.json({ parse: { text: '<div><p>空洞骑士\n</p></div>' } });
+      } });
+    assert.equal((await resolve([367520])).get("367520").name, convert ? "空洞骑士" : "空洞騎士");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].hostname, "zh.wikipedia.org");
+    assert.equal(calls[1].searchParams.get("text"), "空洞騎士");
+    assert.equal(calls[1].searchParams.get("variant"), "zh-cn");
+    now = 15 * 60_000;
+    assert.equal((await resolve([367520])).get("367520").name, "空洞骑士");
+    assert.equal(calls.length, convert ? 2 : 4);
+  }
+});
+
+test("Bangumi accepts only exact normalized English game titles, never a sequel, wrong type or demo mismatch", async () => {
+  const original = "Lost-Island™: Dawn";
+  const distractors = [
+    { type: 4, name: "Lost Island", name_cn: "前作" }, { type: 4, name: "Lost Island Dawn 2", name_cn: "续作" },
+    { type: 4, name: "Lost Island Dawn Demo", name_cn: "试玩版" }, { type: 2, name: original, name_cn: "动画版" },
+    { type: 4, name: original, name_cn: "Only English" }, { type: 4, name: original, name_cn: "伪造\n<链接>" },
+  ];
+  let now = 0;
+  const calls = [];
+  const resolve = createTitleResolver({ now: () => now, fetchStore: async () => storeReply(44, original),
+    fetchTitle: async (url, opts) => {
+      calls.push([url, opts]);
+      return url.includes("wikidata.org") ? wikiResponse() : Response.json({ data: distractors });
+    } });
+  const names = await resolve([44]);
+  assert.equal(displayName(names, "44", original), original);
+  assert.equal(resolve.cachedName("44"), original);
+  const [url, opts] = calls[1];
+  assert.equal(url, "https://api.bgm.tv/v0/search/subjects");
+  assert.equal(opts.method, "POST");
+  assert.match(opts.headers["User-Agent"], /github.com\/LxBot-Official/);
+  assert.deepEqual(JSON.parse(opts.body), { keyword: original, filter: { type: [4] } });
+  distractors.push({ type: 4, name: "  LOST island — dawn  ", name_cn: "迷岛黎明" });
+  now += 86400_000 - 1;
+  await resolve([44]);
+  assert.equal(calls.length, 2);
+  now++;
+  assert.equal((await resolve([44])).get("44").name, "迷岛黎明");
+  assert.equal(calls.length, 4);
+});
+
+test("only a validated Steam English title can go to Bangumi, even when Wikidata fails or is ambiguous", async () => {
+  const searches = [];
+  const resolve = createTitleResolver({ fetchStore: async url => {
+    const id = new URL(url).searchParams.get("appids");
+    return id === "11" ? storeReply(id, "Wrong ID", 99) : storeReply(id, id === "12" ? "漢字とかな" : "Island Demo");
+  }, fetchTitle: async (url, opts) => {
+    if (url.includes("wikidata.org")) {
+      if (new URL(url).searchParams.get("query").includes('"13"')) throw Error("offline");
+      return wikiResponse(wikiRow("zh-cn", "有歧义"), wikiRow("zh-cn", "另一款", false, "Q42"));
+    }
+    searches.push(JSON.parse(opts.body).keyword);
+    return Response.json({ data: [{ type: 4, name: "Island", name_cn: "正式版" }, { type: 4, name: "Island DEMO", name_cn: "小岛" }] });
+  } });
+  const titles = await resolve([11,12,13]);
+  assert.deepEqual(searches, ["Island Demo"]);
+  assert.equal(displayName(titles, "11", "Private client text"), "Private client text");
+  assert.equal(resolve.cachedName("12"), "漢字とかな");
+  assert.equal(resolve.cachedName("13"), "小岛 Demo");
+});
+
+test("Steam outage still permits AppID-based lookups and duplicate Chinese names never guess a price ID", async () => {
+  const calls = [];
+  const resolve = createTitleResolver({ fetchStore: async () => { throw Error("Store offline"); },
+    fetchTitle: async url => {
+      calls.push(new URL(url).hostname);
+      return wikiResponse(wikiRow("zh-hans", "同名作品"));
+    } });
+  await resolve([123]);
+  assert.equal(resolve.cachedName(123), "同名作品");
+  assert.equal(resolve.cachedId("同名作品"), "123");
+  await resolve([456]);
+  assert.equal(resolve.cachedId("同名作品"), null);
+  assert.deepEqual(calls, ["query.wikidata.org", "query.wikidata.org"]);
+});
+
+test("stalled fallback bodies and network failures keep Steam metadata and do not retry each poll", async () => {
+  for (const mode of ["http", "body", "fetch"]) {
+    const requests = [];
+    const resolve = createTitleResolver({ titleTimeoutMs: 40, fetchStore: async () => storeReply(77, "Sample Game"),
+      fetchTitle: async (url, { signal }) => {
+        requests.push(signal);
+        if (mode === "fetch") return new Promise(() => {});
+        if (url.includes("wikidata.org")) return new Response("error", { status: 503 });
+        return mode === "body" ? { ok: true, json: () => new Promise(() => {}) } : new Response("bad json");
+      } });
+    const start = Date.now();
+    const info = await resolve([77]);
+    assert.ok(Date.now() - start < 800);
+    assert.equal(displayName(info, "77", "AppID 77"), "Sample Game");
+    assert.equal(displayName(info, 77, null), "Sample Game");
+    assert.equal(resolve.cachedName("77"), "Sample Game");
+    await resolve([77]);
+    assert.equal(requests.length, mode === "fetch" ? 1 : 2);
+    if (mode !== "http") assert.ok(requests.at(-1).aborted);
+  }
+});
+
+test("wake resolves a Wikidata alias for the card and text without changing the stored transition", async t => {
+  const seen = [];
+  const h = await pollingHarness(t, { config: {
+    fetchProfile: async () => ({ status: "in-game", appId: 1671210, gameName: "DELTARUNE" }),
+    fetchStore: async () => storeReply(1671210, "DELTARUNE"),
+    fetchTitle: async () => wikiResponse(wikiRow("zh-cn", "三角符文", true)),
+    renderNotifyCard: async ({ events }) => { seen.push(events[0]); throw Error("renderer unavailable"); },
+  } });
+  await h.wake();
+  assert.equal(seen[0].gameName, "三角符文");
+  assert.match(h.sent[0][0].attrs.content, /开始玩 三角符文/);
+  assert.equal(h.state().snapshots.u1.gameName, "DELTARUNE");
+  assert.equal(h.state().poll.nextAt, h.time.now + INTERVAL);
+});
+
+test("store titles cover a switch and never infer an AppID from legacy or non-Steam text", async () => {
+  const titles = await createTitleResolver({ fetchStore: storeFixture })([4150720, 2835570, null]);
   const now = Date.now();
   const rec = { userId: "a", displayName: "Demo", steamId64: user1 };
   const previous = { steamId64: user1, onlineState: "in-game", gameName: "Buckshot Roulette", gameStartedAt: now - 360000,
@@ -2573,7 +2757,7 @@ test("verified CN titles cover the supplied switch, legacy stop and non-Steam bo
   assert.match(html, /玩了 6 分钟/);
   assert.doesNotMatch(html, /Buckshot Roulette|Drunken Goddess Reflux/);
   assert.match(step({ status: "offline" }, changed.nextSnapshots.a).messages[0], /不玩 酒鬼女神的酒诡/);
-  assert.match(step({ status: "online" }, { ...previous, gameImageUrl: null }).messages[0], /不玩 恶魔轮盘/);
+  assert.match(step({ status: "online" }, { ...previous, gameImageUrl: null }).messages[0], /不玩 Buckshot Roulette/);
   assert.equal(displayName(titles, "999", "Buckshot Roulette", false), "Buckshot Roulette");
   assert.equal(displayName(titles, "2835570", "Anything", false), "恶魔轮盘");
   assert.equal(displayName(titles, null, "Buckshot Roulette Demo", false), "Buckshot Roulette Demo");
@@ -2585,14 +2769,14 @@ test("verified CN titles cover the supplied switch, legacy stop and non-Steam bo
 test("localized lookup checks IDs, prioritizes Steam, caches hits and misses and limits combined concurrency", async () => {
   let now = 10, active = 0, peak = 0;
   const calls = [];
-  const resolve = createTitleResolver({ now: () => now, fetchStore: async url => {
+  const resolve = createTitleResolver({ now: () => now, fetchTitle: emptyTitleSearch, fetchStore: async url => {
     calls.push(url);
     peak = Math.max(peak, ++active);
     await new Promise(done => setTimeout(done, 5));
     active--;
     const id = new URL(url).searchParams.get("appids");
     const replies = {
-      730: storeReply(730, "商店中文优先"), 367520: storeReply(367520, "Hollow Knight"),
+      730: storeReply(730, "商店中文优先"), 367520: storeReply(367520, "空洞骑士"),
       1: storeReply(1, "No translation"), 2: storeReply(2, "错误游戏", 3), 3: "not json",
       4: storeReply(4, "转义\n<bad>"), 5: storeReply(5, "漢字とかな"),
       6: storeReply(6, "原样保留：A & B"), 7: JSON.stringify({ 7: { success: false } }),
@@ -2612,12 +2796,12 @@ test("localized lookup checks IDs, prioritizes Steam, caches hits and misses and
   assert.equal(displayName(b, "1", "Original B"), "Original B");
   await resolve([1, 2, 3, 4, 5, 6, 7, 730, 367520]);
   assert.equal(calls.length, 9);
-  now += 60_001;
+  now += 15 * 60_000 + 1;
   await resolve([1, 2, 730]);
   assert.equal(calls.length, 10);
   now += 86_400_000;
   await resolve([1, 730]);
-  assert.equal(calls.length, 12);
+  assert.equal(calls.length, 11);
 });
 
 test("one shared title timeout, rate-limit cooldown, cancellation and original-name fallback", async () => {
@@ -2640,12 +2824,12 @@ test("one shared title timeout, rate-limit cooldown, cancellation and original-n
   assert.equal((await batch).size, 0);
   assert.ok(calls.at(-1).aborted);
   let attempts = 0, now = 0;
-  const limited = createTitleResolver({ now: () => now, fetchStore: async () => { attempts++; throw new HttpStatusError(429); } });
+  const limited = createTitleResolver({ now: () => now, fetchTitle: emptyTitleSearch, fetchStore: async () => { attempts++; throw new HttpStatusError(429); } });
   await limited([367520]);
   await limited([1, 2, 3]);
   assert.equal(attempts, 1);
   now += 60_001;
-  await limited([1]);
+  await limited([4]);
   assert.equal(attempts, 2);
 });
 
@@ -2670,8 +2854,7 @@ test("SDK status hides private/failed titles, preserves non-Steam names and uses
   const image = await harness.command("/steam 状态");
   assert.equal(image.messages[0].elements[0].type, "image");
   const text = (await harness.command("/steam 状态")).messages[0].text;
-  assert.equal(calls.length, 1);
-  assert.match(calls[0], /appids=2358720&/);
+  assert.deepEqual(calls.map(url => new URL(url).searchParams.get("appids")).sort(), ["2358720", "2835570", "4150720"]);
   assert.deepEqual(rendered[0], rendered[1]);
   const html = buildStatusCardHtml({ items: rendered[0] });
   for (const title of ["酒鬼女神的酒诡", "恶魔轮盘", "黑神话：悟空", "Buckshot Roulette", "unknown original"]) {
@@ -2718,7 +2901,8 @@ test("wake text localizes start/switch/stop without changing raw snapshots, sche
 test("slow title service cannot postpone the next wake or taint the next transition", async t => {
   let profile = { status: "in-game", appId: 730, gameName: "Counter-Strike 2" };
   const h = await pollingHarness(t, { config: {
-    fetchProfile: async () => profile, titleTimeoutMs: 40, fetchStore: () => new Promise(() => {}),
+    fetchProfile: async () => profile, titleTimeoutMs: 40,
+    fetchStore: url => url.includes("appids=730&") ? new Promise(() => {}) : storeFixture(url),
     renderNotifyCard: async () => { throw new Error("renderer failed"); },
   } });
   const start = Date.now();
@@ -2746,7 +2930,7 @@ test("store art uses the matching Simplified Chinese capsule, then smaller capsu
     18: { capsule_image: asset(18, 'capsule_231x87_schinese'), name: 'English only' },
     19: { capsule_image: 'not a URL', header_image: null },
   };
-  const resolver = createTitleResolver({ fetchStore: async url => {
+  const resolver = createTitleResolver({ fetchTitle: emptyTitleSearch, fetchStore: async url => {
     const id = new URL(url).searchParams.get('appids');
     return JSON.stringify({ [id]: { success: true, data: { steam_appid: Number(id), name: '游戏', ...entries[id] } } });
   } });
@@ -2760,7 +2944,7 @@ test("store art uses the matching Simplified Chinese capsule, then smaller capsu
   assert.equal(displayName(info, '18', 'Original title'), 'Original title');
   assert.equal(displayCapsule(info, '11', 'original', true), null);
   assert.equal(displayCapsule(info, null, 'Buckshot Roulette', true), null);
-  assert.match(displayCapsule(info, null, 'Buckshot Roulette', false), /\/2835570\/capsule_231x87_schinese\.jpg/);
+  assert.equal(displayCapsule(info, null, 'Buckshot Roulette', false), null);
 });
 
 test("old English disk cache cannot shadow localized switch, status and stop capsules; snapshots keep raw URLs", async t => {
@@ -2781,7 +2965,7 @@ test("old English disk cache cannot shadow localized switch, status and stop cap
       return { status: current ? 'in-game' : 'online', gameName: current === 4150720 ? 'Drunken Goddess Reflux' : 'Buckshot Roulette',
         gameImageUrl: current ? old(current) : null };
     },
-    fetchStore: async () => { throw new Error('offline'); },
+    fetchStore: storeFixture,
     fetchImageBuffer: async url => { calls.push(url); return pngFor(appIdFromUrl(url)); },
     renderStatusCard: async args => { status.push(args.items); return { png: TINY_PNG }; },
     renderNotifyCard: async args => { cards.push(args.events); return { png: TINY_PNG }; },
@@ -2943,7 +3127,7 @@ test("Web API SDK bind, aliases, invite and vanity, keyword, mentions, reply, li
   let mode = "ok";
   const calls = [], fallback = [], rendered = [];
   const one = { userId: "u1", username: "甲" }, two = { userId: "u2", username: "乙" };
-  const config = { ...paths,
+  const config = { ...paths, fetchStore: storeFixture,
     fetchSummaries: async url => {
       const ids = batchIds(url);
       calls.push(ids);
@@ -3207,7 +3391,7 @@ test("SteamKit2 names require the same complete CGameID, including 64-bit shortc
         player(ids[3], {gameid: shortcut,gameextrainfo:"Shortcut"}),
         player(ids[5], {communityvisibilitystate:1,gameid:"2835570",gameextrainfo:"Hidden"}),
         player(ids[7], {gameid:"11",gameextrainfo:"\n"})]);
-    } }), {fetchStore: async () => "{}"});
+    } }), { fetchTitle: emptyTitleSearch, fetchStore: async url => url.includes("appids=2835570&") ? storeFixture(url) : "{}" });
   const values = await read(ids);
   assert.deepEqual(requests, [[ids[0], ids[1], ids[2], ids[3], ids[7]]]);
   assert.deepEqual(ids.map(id=>values.get(id).gameName), ["Web Name", "一款 Steam 游戏", "一款 Steam 游戏", "Shortcut", "Title", "恶魔轮盘", "Exact", "一款 Steam 游戏"]);
@@ -3242,7 +3426,7 @@ test("SteamKit2 syncing, errors, stalls, duplicates, partial rows and absent inj
     assert.equal((await read([user1],AbortSignal.abort())).get(user1).error,"timeout");
     assert.equal(late,0);assert.equal(requests.length,0);
     ctx.steam={ call:()=>[live(user1,{ game:liveGame("570",null) })] };
-    const names = createPresenceReader(ctx,createSummaryReader({fetchSummaries:()=>new Promise(()=>{})}),{nameTimeoutMs:30,fetchStore:async()=>"{}"});
+    const names = createPresenceReader(ctx,createSummaryReader({fetchSummaries:()=>new Promise(()=>{})}),{nameTimeoutMs:30,fetchTitle:emptyTitleSearch,fetchStore:async()=>"{}"});
     assert.equal((await names([user1])).get(user1).gameName,"一款 Steam 游戏");
   } finally {clearTimeout(keep);}
 });
@@ -3484,7 +3668,7 @@ test("SteamKit2 blank name uses verified untranslated store data with or without
     assert.equal(method, "Friends.List");
     return [live(user1, { game: liveGame("5105090", null) }),
       live(user2, { game: { appId: 5105090, name: null }, richPresence: null })];
-  } } }, async () => { web++; return new Map(); }, { fetchStore: async url => {
+  } } }, async () => { web++; return new Map(); }, { fetchTitle: emptyTitleSearch, fetchStore: async url => {
     lookups++;
     assert.equal(new URL(url).searchParams.get("appids"), "5105090");
     return storeReply(5105090, "ECHO");
@@ -3498,7 +3682,7 @@ test("SteamKit2 blank name uses verified untranslated store data with or without
   }
   assert.equal(lookups, 1);
   assert.equal(web, 0);
-  const lookup = createTitleResolver({fetchStore: async () => storeReply(5105090, "ECHO")});
+  const lookup = createTitleResolver({ fetchTitle: emptyTitleSearch, fetchStore: async () => storeReply(5105090, "ECHO") });
   const info = await lookup([5105090]);
   assert.equal(displayName(info, "5105090", "AppID 5105090"), "ECHO");
   assert.equal(displayName(info, "5105090", "Existing title"), "Existing title");
@@ -3562,7 +3746,7 @@ test("/steam 状态 renders verified ECHO and escaped localized Rich Presence, w
     return testLocalization();
   } }));
   await harness.load(plugin, { ...paths, fetchSummaries: async () => summariesResponse([]),
-    fetchStore: async () => { storeCalls++; return storeReply(5105090, "ECHO"); }, fetchImageBuffer: async () => TINY_PNG,
+    fetchTitle: emptyTitleSearch, fetchStore: async () => { storeCalls++; return storeReply(5105090, "ECHO"); }, fetchImageBuffer: async () => TINY_PNG,
     renderStatusCard: async data => { cards.push(data); return cards.length === 1 ? { png:TINY_PNG } : null; } });
   assert.equal((await harness.command("/steam 状态")).messages[0].elements[0].type, "image");
   const text = (await harness.command("/steam 状态")).messages[0].text;
@@ -4491,11 +4675,13 @@ test('legacy prices survive ITAD timeouts, upgrade in place and never create fic
   assert.deepEqual(fallback, ['3']);
 });
 
-test('ITAD 查价 and price support AppIDs, aliases and multiword names, distinguish store and all-time lows', async t => {
+test('ITAD 查价 and price support AppIDs, localized searches and multiword names, distinguish store and all-time lows', async t => {
   const fallback = [];
   const { fetchItad, requests } = gatewayFixture((path, ids) => {
     if (path.startsWith('/g/itad/games/lookup/v1')) return { found: true, game: { title: 'Test Game', id: itadId(42) } };
+    if (path.includes(encodeURIComponent('空洞骑士'))) return [{ id: itadId(51), title: 'Hollow Knight' }];
     if (path.startsWith('/g/itad/games/search/v1')) return [{ id: itadId(23), title: 'Test Game: Extras' }, { id: itadId(42), title: 'Test Game' }];
+    if (path === '/g/itad/lookup/shop/61/id/v1' && ids[0] === itadId(51)) return { [itadId(51)]: ['app/367520'] };
     if (path === '/g/itad/lookup/shop/61/id/v1') return { [itadId(42)]: ['sub/100', 'app/42'] };
     if (path === pricesPath) return ids.map(id => quote(id));
   });
@@ -4513,7 +4699,7 @@ test('ITAD 查价 and price support AppIDs, aliases and multiword names, disting
   assert.equal(await text('查价 42'), result);
   assert.equal(requests[3].path, '/g/itad/games/lookup/v1?appid=42');
   assert.match(await text('查价 空洞骑士'), /AppID 367520/);
-  assert.equal(requests[4].path, '/g/itad/games/lookup/v1?appid=367520');
+  assert.equal(requests[4].path, `/g/itad/games/search/v1?title=${encodeURIComponent('空洞骑士')}&results=5`);
   assert.deepEqual(fallback, []);
 });
 
