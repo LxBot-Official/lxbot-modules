@@ -43,8 +43,7 @@ async function ownedGames(ctx, steamid, parent) {
   }
 }
 
-// Prices stay in fen until formatting. A successful empty result (e.g. a free
-// game) is distinct from a missing response, failure or non-CNY price.
+// Prices stay in fen until formatting.
 function validPrice(price) {
   return Number.isSafeInteger(price?.initial) && price.initial >= 0 &&
     Number.isSafeInteger(price.final) && price.final >= 0;
@@ -72,8 +71,13 @@ function readCache(file, now) {
   return cache;
 }
 
+// Cache explicit no-price results as null. Only StoreBrowse can confirm free
+// status for these apps. Leave missing or invalid responses undefined for retry.
 function parsePrice(row) {
+  if (row?.success === false) return null;
   if (row?.success !== true || !row.data || typeof row.data !== "object") return undefined;
+  // Steam also represents empty filtered data as [].
+  if (Array.isArray(row.data)) return row.data.length === 0 ? null : undefined;
   const price = row.data.price_overview;
   if (price == null) return null;
   if (price.currency !== "CNY" || !validPrice(price)) return undefined;
@@ -111,15 +115,15 @@ function createPriceReader(itad, { now, getPaths, fetchPrices = defaultFetchText
       const raw = await bounded(() => fetchPrices(url, { signal: deadline, timeoutMs: priceTimeoutMs, accept: "application/json" }), deadline);
       const response = JSON.parse(raw);
       if (!response || typeof response !== "object" || Array.isArray(response)) return "返回异常";
-      let found = 0;
+      let answered = false;
       for (const id of missing) {
         const price = parsePrice(response[id]);
         if (price === undefined) continue;
         const history = partial.get(id) || { steamLow: null, allLow: null };
         save(id, { at: now(), source: "steam", price: price && { ...price, ...history } }, prices, updates);
-        found++;
+        answered = true;
       }
-      if (!found && !missing.some(id => response[id]?.success === false)) return "返回异常";
+      if (!answered) return "返回异常";
     } catch (error) {
       signal.throwIfAborted();
       if (error?.status === 429) {

@@ -3938,7 +3938,7 @@ test("store 429 keeps completed batches and playtime, cools down and retries onl
   assert.equal(first.unpriced, 36);
   assert.equal(first.duration, "71 小时");
   assert.equal(first.initial, 3500);
-  assert.match(first.notices[0], /Steam 商店限流.*仅统计已查到/);
+  assert.match(buildValueCardHtml(first), /Steam 商店限流.*仅统计已查到/);
   assert.equal(Object.keys(JSON.parse(fs.readFileSync(cache))).length, 35);
   assert.match((await value("worth 2")).notices[0], /限流，/);
   assert.equal(count, 2);
@@ -3965,18 +3965,37 @@ test("store outage, invalid JSON, timeout and wrong-currency rows cannot produce
     assert.equal(result.final, null);
     assert.equal(result.unpriced, 5);
     assert.equal(result.longest[0].duration, "1 小时 30 分钟");
-    assert.match(result.notices[0], /Steam 商店.*稍后再试/);
     const html = buildValueCardHtml(result);
+    assert.match(html, mode === 2 ? /Steam 商店查询超时/ : /Steam 商店网络或接口异常/);
     assert.match(html, /暂无数据/);
     assert.doesNotMatch(html, /private upstream|¥0\.00/);
   }
   mode = 3;
   const partial = await value("value 11");
   assert.equal(partial.initial, 1080);
-  assert.match(partial.notices[0], /部分游戏未返回有效国区价格/);
-  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cache))), ["1"]);
+  assert.match(buildValueCardHtml(partial), /部分游戏未返回有效国区价格/);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cache))), ["1", "4"]);
   mode = 4;
-  assert.equal((await value("value 11")).initial, 1480);
+  const recovered = await value("value 11");
+  assert.deepEqual([recovered.initial, recovered.unpriced, recovered.notices], [1380, 1, []]);
+});
+
+test("估价 rejects missing and malformed Steam batches without caching them as unpriced", async t => {
+  let response;
+  const { value, cache } = await accountHarness(t, { fetchPrices: () => JSON.stringify(response) },
+    () => libraryReply([owned(1, 10), owned(2)]));
+  for (response of [null, [], {}, { 99: { success: false } },
+    { 1: { success: "false" }, 2: { success: true, data: [1] } },
+    { 1: offer(500, 200, "USD"), 2: { success: true } }]) {
+    const card = await value("估价 42");
+    assert.match(card.notices[0], /Steam 商店返回异常/);
+    assert.equal(card.longest[0].price, undefined);
+    assert.equal(fs.existsSync(cache), false);
+  }
+  response = { 2: { success: false } };
+  const partial = await value("估价 42");
+  assert.match(partial.notices[0], /部分游戏未返回有效国区价格/);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(cache))), ["2"]);
 });
 
 test("recheck selected alt after slow price I/O and never show a revoked library", async t => {
@@ -4302,6 +4321,42 @@ test('localized title lookup only uses store search for identification, gateway 
   assert.match(single, /AppID 15[\s\S]*现价 ¥1\.00（无折扣）[\s\S]*Steam 史低 暂无数据 · 全平台史低 暂无数据/);
   assert.doesNotMatch(single, /gateway detail/);
   assert.deepEqual(fallback, ['15']);
+});
+
+test('估价 caches a full batch of Steam success:false after empty ITAD quotes and lets StoreBrowse identify free games', async t => {
+  const start = 5_000, fallback = [];
+  let clock = start;
+  const { fetchItad, requests } = gatewayFixture((path, ids) => path === mappingPath ? itadMap(ids) :
+    ids.map(id => ({ id, deals: [] })));
+  const service = () => libraryReply([owned(1, 60), owned(2)]);
+  const config = { now: () => clock, fetchItad,
+    fetchPrices: url => {
+      fallback.push(storeIds(url));
+      return JSON.stringify({ 1: { success: false }, 2: { success: false } });
+    },
+    fetchStoreItems: () => storeItems(storeItem(2, { is_free: true })),
+  };
+  const first = await accountHarness(t, config, service);
+  const card = await first.value('估价 42');
+  assert.deepEqual([card.paid, card.unpriced, card.free, card.initial, card.notices], [0, 1, 1, null, []]);
+  assert.equal(card.longest[0].price, null);
+  const html = buildValueCardHtml(card);
+  assert.match(html, /免费 1.*未定价 1/);
+  assert.doesNotMatch(html, /部分游戏未返回有效国区价格|Steam 商店返回异常/);
+  const row = { source: 'steam', at: start, price: null };
+  assert.deepEqual(JSON.parse(fs.readFileSync(first.cache)), { 1: row, 2: row });
+  const second = await accountHarness(t, { ...config, ...first.paths }, service);
+  clock += 900_000 - 1;
+  assert.deepEqual((await second.value('估价 43')).notices, []);
+  assert.deepEqual(requests.map(r => r.path), [mappingPath, pricesPath]);
+  clock++;
+  assert.equal((await second.value('估价 43')).unpriced, 1);
+  assert.equal(requests.length, 4);
+  assert.deepEqual(JSON.parse(fs.readFileSync(first.cache))['1'], { ...row, checkedAt: clock });
+  assert.deepEqual(fallback, [['1', '2']]);
+  clock = start + 86_400_000;
+  assert.deepEqual((await second.value('估价 43')).notices, []);
+  assert.deepEqual(fallback, [['1', '2'], ['1', '2']]);
 });
 
 test('Steam fallback cache retries ITAD after cooldown and retains its original expiry', async t => {
