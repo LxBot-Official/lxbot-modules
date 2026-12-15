@@ -4,7 +4,7 @@ const { installPolling, isUsableProfile } = require("./poll.cjs");
 const { accountKey, accountIndex, accountsFor, altsFor, countUnit, chooseAlt } = require("./accounts.cjs");
 const { createPricing } = require("./library_value.cjs");
 const { cleanText, createSummaryReader } = require("./player_summaries.cjs");
-const { createPresenceReader } = require("./presence.cjs");
+const { createPresenceReader, selectedFriends } = require("./presence.cjs");
 const { h } = require("@lxbot/plugin-sdk");
 const { createTitleResolver, displayEvent, displayName, displayCapsule, localizedCovers } = require("./game_titles.cjs");
 const { parseSteamIdentifier, fromSteamId64, profileUrlFor, inviteUrlFor } = require("./steam_id.cjs");
@@ -65,7 +65,7 @@ const WATCH_OFF_TOKENS = new Set(["关", "关闭", "off", "disable", "stop", "0"
 
 const HELP_TEXT = [
   "🎮 Steam 好友与价格",
-  "• /steam 或 /steam 列表 [页码] — 好友短链（s.team/p/），可翻页",
+  "• /steam [列表 [页码]] — 好友短链（s.team/p/）",
   "• /steam 绑定 <好友码/ID64/主页链接> [备注] — 主号（bind）",
   "• /steam <好友码> [备注] — 快捷绑主号",
   "• /steam 绑定小号 <好友码> [备注] — 可绑多个（bindalt、alt）",
@@ -77,7 +77,7 @@ const HELP_TEXT = [
   "• /steam 估价 [小号/alt/@某人/好友码/ID64] — 默认主号（value、worth）",
   "• /steam 查价 <游戏名或AppID> — 国区现价和史低（price）",
   "• /steam 帮助（help）",
-  "别名 /好友码、/steamid。备注限 40 字。仅限 Steam 可见信息。",
+  "绑定新号后我会发好友申请。别名 /好友码、/steamid。备注限 40 字。仅限 Steam 可见信息。",
 ].join("\n");
 
 const INVALID_ID_TEXT = [
@@ -795,6 +795,39 @@ function apply(ctx, config = {}) {
     }
   });
 
+  async function inviteBoundAccount(record, friendIds, parent) {
+    const steamid = record.steamId64;
+    if (friendIds?.has(steamid)) return "";
+    const failed = "未能自动发送 Steam 好友申请，你可以手动加我。";
+    const unknown = "未能确认 Steam 好友申请是否发出，请查看 Steam 通知或手动加我。";
+    if (!friendIds) return failed;
+    let attempted = false;
+    try {
+      const steam = ctx.steam;
+      const signal = AbortSignal.any([parent, AbortSignal.timeout(config.friendRequestTimeoutMs ?? 3500)]);
+      const account = await bounded(() => steam.call("Account.Status"), signal);
+      if (account?.steamId === steamid) return "";
+      if (account?.status !== "online" || typeof account.steamId !== "string" || !fromSteamId64(account.steamId)) return failed;
+      const reply = await bounded(() => {
+        if (!stillBound([record])) return;
+        attempted = true;
+        return steam.call("Player.AddFriend", { steamid });
+      }, signal);
+      // EFriendRelationship.Friend (including an accepted incoming request)
+      // and RequestInitiator are distinct from a newly sent invitation.
+      if (reply?.friend_relationship === 3) return "我们已经是 Steam 好友了。";
+      if (reply?.result !== undefined && reply.result !== 1) return failed;
+      if (reply?.invite_sent === true) return "已向你发送 Steam 好友申请，记得通过一下。";
+      if (reply?.friend_relationship === 4) return "Steam 好友申请正在等待你通过。";
+      return unknown;
+    } catch {
+      // Once dispatched, a timeout or disconnect does not prove failure.
+      // Do not retry a write or leak the transport error into the reply.
+      parent.throwIfAborted();
+      return attempted ? unknown : failed;
+    }
+  }
+
   async function handleBind(session, rawToken, rawNote, isAlt = false) {
     const idToken = String(rawToken ?? "").trim();
     if (!idToken) {
@@ -861,11 +894,17 @@ function apply(ctx, config = {}) {
       saveRecords(dataPath, store);
       const key = accountKey({ ...record, isAlt });
       const updated = isAlt ? index !== -1 : Boolean(main);
-      if (!updated || (!isAlt && main.steamId64 !== parsed.steamId64)) resetSnapshot(statePath, key);
-      return { record: accountIndex(store)[key], updated };
+      const changed = !updated || (!isAlt && main.steamId64 !== parsed.steamId64);
+      if (changed) resetSnapshot(statePath, key);
+      return { record: accountIndex(store)[key], updated, changed };
     });
     if (typeof result === "string") return result;
-    const { record, updated } = result;
+    const { record, updated, changed } = result;
+    // Share the post-commit roster read with the summary. Metadata-only
+    // updates never send another request, even if the first one timed out.
+    const friends = changed && session.scene === "group"
+      ? await selectedFriends(ctx, [record.steamId64], session.signal, config.friendsTimeoutMs)
+      : null;
     const lines = [
       `✅ 已${updated ? "更新" : "绑定"} Steam 好友码`,
       `群友：${record.displayName}`,
@@ -874,13 +913,16 @@ function apply(ctx, config = {}) {
     ];
     if (record.note) lines.push(`备注：${record.note}`);
     if (checked) {
-      const profiles = await summaries([parsed.steamId64], session.signal, verified);
-      session.signal.throwIfAborted();
-      if (!stillBound([record])) return BINDING_CHANGED;
+      const profiles = await summaries([parsed.steamId64], session.signal, verified, friends);
       lines.push(summaryLine(profiles.get(parsed.steamId64)));
     }
     lines.push(`主页：${parsed.profileUrl}`);
-    return lines.join("\n");
+    if (friends) {
+      const notice = await inviteBoundAccount(record, friends.friendIds, session.signal);
+      if (notice) lines.push(notice);
+    }
+    session.signal.throwIfAborted();
+    return stillBound([record]) ? lines.join("\n") : BINDING_CHANGED;
   }
 
   // Called with the store lock held. Never reset a sibling account's timer.

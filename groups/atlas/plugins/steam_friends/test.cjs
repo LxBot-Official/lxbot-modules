@@ -3654,6 +3654,107 @@ async function accountHarness(t, config = {}, service) {
     records: () => JSON.parse(fs.readFileSync(paths.dataPath, "utf8")), cache: path.join(paths.dir, "price-cache.json") };
 }
 
+async function bindHarness(t, overrides = {}) {
+  const paths = makeTmpPaths(t), harness = await createTestContext();
+  t.after(() => harness.dispose());
+  const calls = [], writes = [];
+  const records = () => JSON.parse(fs.readFileSync(paths.dataPath, "utf8"));
+  const handlers = {
+    "Friends.List": () => [],
+    "Account.Status": () => ({ steamId: sid(99), status: "online" }),
+    "Player.AddFriend": () => ({ result: 1, invite_sent: true, friend_relationship: 4 }),
+    ...overrides,
+  };
+  await harness.load(steamProvider({ async call(method, params) {
+    calls.push(method);
+    if (method === "Player.AddFriend") {
+      writes.push({ params, locked: fs.existsSync(paths.statePath + ".lock"), saved: records() });
+    }
+    return handlers[method](params);
+  } }));
+  await harness.load(plugin, { ...paths, fetchStore: storeFixture, friendRequestTimeoutMs: 100,
+    fetchSummaries: async url => summariesResponse(batchIds(url).filter(id => id !== sid(44)).map(id => player(id))) });
+  const text = async (cmd, scene = "group") => {
+    const { messages } = await harness.command(cmd, { ...alice, scene });
+    assert.equal(messages.length, 1);
+    return messages[0].text;
+  };
+  return { text, records, calls, writes, paths };
+}
+
+test("group bind, quick replacement and new alt invite only the newly saved SteamID64 outside the lock", async t => {
+  const { text, calls, writes, records } = await bindHarness(t);
+  assert.match(await text("/steam 绑定 11"), /已绑定[\s\S]*已向你发送 Steam 好友申请/);
+  assert.match(await text(`/好友码 ${sid(22)}`), /已更新[\s\S]*已向你发送 Steam 好友申请/);
+  assert.match(await text("/steam 绑定小号 33"), /已绑定[\s\S]*小号[\s\S]*已向你发送 Steam 好友申请/);
+  assert.deepEqual(calls, Array(3).fill(["Friends.List", "Account.Status", "Player.AddFriend"]).flat());
+  assert.deepEqual(writes.map(w => w.params), [11, 22, 33].map(id => ({ steamid: sid(id) })));
+  assert.ok(writes.every(w => !w.locked));
+  assert.equal(writes[0].saved.records.alice.steamId64, sid(11));
+  assert.equal(writes[1].saved.records.alice.steamId64, sid(22));
+  assert.equal(writes[2].saved.alts.alice[0].steamId64, sid(33));
+  assert.match(await text("/steam bind 22 更新备注"), /已更新/);
+  assert.match(await text("/steamid alt 33 修改备注"), /已更新/);
+  assert.match(await text("/steam bindalt 22"), /已是你的主号/);
+  assert.match(await text("/steam 44"), /未更改绑定/);
+  assert.equal(records().records.alice.steamId64, sid(22));
+  assert.doesNotMatch(await text("/steam 55", "dm"), /好友申请/);
+  assert.equal(writes.length, 3);
+});
+
+test("group bind skips existing friends even without presence, and skips the bot itself", async t => {
+  const { text, calls, writes } = await bindHarness(t, {
+    "Friends.List": () => [live(sid(11)), { steamId: sid(22), presence: null }],
+  });
+  assert.match(await text("/steam 11"), /Live · 在线/);
+  assert.match(await text("/steam alt 22"), /Player · 在线/);
+  assert.doesNotMatch(await text("/steam 99"), /好友申请/);
+  assert.deepEqual(calls, ["Friends.List", "Friends.List", "Friends.List", "Account.Status"]);
+  assert.equal(writes.length, 0);
+});
+
+test("group bind distinguishes immediate friendship, pending requests and fresh invitations", async t => {
+  const replies = [
+    { result: 1, invite_sent: false, friend_relationship: 3 },
+    { result: 1, invite_sent: false, friend_relationship: 4 },
+    { invite_sent: true },
+  ];
+  const { text, writes } = await bindHarness(t, { "Player.AddFriend": () => replies.shift() });
+  assert.match(await text("/steam 11"), /已经是 Steam 好友了/);
+  assert.match(await text("/steam 22"), /正在等待你通过/);
+  assert.match(await text("/steam 33"), /已向你发送 Steam 好友申请/);
+  assert.equal(writes.length, 3);
+});
+
+test("offline, failed or timed-out group invites never undo a binding, retry, or expose an error", async t => {
+  const keepAlive = setTimeout(() => {}, 5000);
+  t.after(() => clearTimeout(keepAlive));
+  const unavailable = () => { throw new Error("fixture-secret"); };
+  for (const [method, response] of [
+    ["Friends.List", unavailable], ["Account.Status", () => ({ steamId: sid(99), status: "offline" })],
+    ["Account.Status", () => ({ status: "online" })], ["Player.AddFriend", unavailable],
+    ["Player.AddFriend", () => ({ result: 15, invite_sent: true })], ["Player.AddFriend", () => ({ result: 1 })],
+    ["Player.AddFriend", () => new Promise(() => {})],
+  ]) {
+    const { text, records, writes } = await bindHarness(t, { [method]: response });
+    const reply = await text("/steam 11");
+    assert.match(reply, /已绑定[\s\S]*未能.*Steam 好友申请.*手动加我/);
+    assert.doesNotMatch(reply, /fixture-secret|已向你发送/);
+    assert.equal(records().records.alice.steamId64, sid(11));
+    assert.match(await text("/steam bind 11 更新"), /已更新/);
+    assert.equal(writes.length, method === "Player.AddFriend" ? 1 : 0);
+  }
+});
+
+test("removing a group binding during the identity check cancels the pending invite", async t => {
+  const { text, writes, paths } = await bindHarness(t, { "Account.Status": () => {
+    writeList(paths, []); // Simulate an unbind from a second host.
+    return { steamId: sid(99), status: "online" };
+  } });
+  assert.match(await text("/steam 11"), /绑定信息已更新/);
+  assert.equal(writes.length, 0);
+});
+
 test("legacy bindings survive independent multi-alt add, exact update, de-duplication, and removal", async t => {
   const { text, records, paths } = await accountHarness(t);
   const original = [alice, bob].map(({ userId, username }, i) => ({ userId, displayName: username,

@@ -150,7 +150,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "2348bc0019999dd512628e982bd379a70a36de6f0a20c5779254a547b15d6b32",
+      "version": "96217007c6a862b349b8976fc2873b8eb70a9d14f95b8d9e9a84d758ff72b4a4",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -164,11 +164,11 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "0d0fbd4bebca8726fe17518c78975fa3a615c5c43736ed079a2ce9df0d80412d",
-        "version": "2348bc0019999dd512628e982bd379a70a36de6f0a20c5779254a547b15d6b32"
+        "revision": "18471bbe0816d9564af90cb66f6572342201a8a49244c80776603d04641cb457",
+        "version": "96217007c6a862b349b8976fc2873b8eb70a9d14f95b8d9e9a84d758ff72b4a4"
       },
       "files": {
-        "README.md": "016ad39b9ee8314e8eb7327001525ab73bcd8a8e",
+        "README.md": "2a0a8aa77b44c72b7436398ee6181c275e940220",
         "accounts.cjs": "9581929fb44d24ffd57cb719c892a0fcd2db27bd",
         "card_fonts.cjs": "8047f94c707db096bf1267abaed2c8ff2b8836ec",
         "fonts/NOTICE.txt": "37f694ef5606236395be0bf889b8705d39ea2437",
@@ -198,17 +198,17 @@
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
         "itad.cjs": "85e371f9b313745bf4c26598ad68f7b8efaf71bd",
         "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
-        "main.cjs": "c87f0d1bf62bf0731dc1894b2fe7290bc6c3a669",
+        "main.cjs": "6cc9aed0e205d8e9e48963b465b5e09a99976837",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
-        "plugin.json": "a96c69e7d53c84fe39caca6536eb7fd6427706a9",
+        "plugin.json": "544175a56f3096be40570d23f7219c3fc77442db",
         "poll.cjs": "d2d1c7265441ef6fd7244064817130cd3e228bdd",
-        "presence.cjs": "7e27aadf6f3350c76659422cbe56f8d6eb1aaa8d",
+        "presence.cjs": "306f1f483a54680398512bbbf38eca404d11c79f",
         "render_card.cjs": "0a8901e5b374c6df2e226f50fe177d40de08bbe5",
         "rich_presence.cjs": "0f35ddb56836ff1cdbd0b99cccd4dc5d40154041",
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "319ea799b848834cab0d59a088fdb3e6bf8716ba"
+        "test.cjs": "2f90a23bd7339532a9e8820947b98ca8bfdb390d"
       }
     },
     "mcp/browser": {
