@@ -1,6 +1,6 @@
 import { h } from '@lxbot/plugin-sdk';
 import { categories, choose, dishes, filters, matches, mealAt, resolveFilter } from './menu.mjs';
-import { createPhotos } from './photos.mjs';
+import { attachmentOf, createPhotos } from './photos.mjs';
 import { createStore, isBuiltin, validName } from './store.mjs';
 
 const menuHint = `分类有${categories.join('、')}。\n也能选午餐、晚餐、面、粉、粥、火锅、烧烤、日料、韩餐、西餐、轻食、饮品、奶茶、咖啡、甜点。`;
@@ -8,8 +8,8 @@ const help = [
   '/吃什么 按北京时间选餐，想多抽就试试 /吃什么 晚餐 3（1–5 个）',
   '/吃什么 随便 抽全池，/吃什么 喝什么 只抽饮品。',
   menuHint,
-  '单抽会用菜名搜百度图片，连点按钮需间隔 2.5 秒。',
-  '/吃什么 添加 菜名 [分类]，省略分类放进正餐。菜名含空格时加双引号。',
+  '单抽首次配图可能要等约半分钟，之后直接用缓存。连点按钮需间隔 2.5 秒。',
+  '/吃什么 添加 菜名 [分类]，默认正餐，菜名含空格请加双引号。可附图或引用图片，无图自动尝试 AI 配图。',
   '/吃什么 删除 菜名　/吃什么 列表 [页码]',
 ].join('\n');
 const invalidCategory = '没找到这个分类，发 /吃什么 帮助 看看有哪些吧。';
@@ -56,9 +56,10 @@ function comment(category) {
 }
 
 export function apply(ctx, {
-  file, now = Date.now, random = Math.random, photo = createPhotos(), cooldownMs = 2500,
+  file, now = Date.now, random = Math.random, photo: override, imageOptions, cooldownMs = 2500,
 } = {}) {
   const store = createStore(file);
+  const photo = override === undefined ? createPhotos({ ...imageOptions, store, now }) : override;
   const history = new Map();
   const clicks = new Map();
 
@@ -82,7 +83,7 @@ export function apply(ctx, {
     let image;
     if (names.length === 1 && photo) {
       try {
-        const path = await photo(names[0]);
+        const path = await photo(picked[0], session);
         if (path) image = h.image(path);
       } catch {
         // An unavailable photo must never suppress the recommendation or its buttons.
@@ -92,6 +93,20 @@ export function apply(ctx, {
       h.button(count === 1 ? '再来一个' : '再来一组', 'eat-again', { payload: { filter, count }, primary: true }),
       h.button(all ? '按餐段抽' : '全池随便', all ? 'eat-now' : 'eat-all', { payload: { count } }),
     ];
+  }
+
+  async function add(session, name, category) {
+    const { item, message } = await store.add(name, category);
+    if (!item || !photo) return message;
+    const attachment = attachmentOf(session);
+    try {
+      const path = await photo(item, session, attachment);
+      if (path) return [message, h.image(path)];
+    } catch {
+      // Storage already committed the dish. A photo failure does not undo it.
+    }
+    if (!store.current(item)) return `配图期间「${name}」已被删除。`;
+    return message + (attachment ? '附图未能保存。' : '这次未生成配图。');
   }
 
   function showPage(page) {
@@ -117,7 +132,7 @@ export function apply(ctx, {
         if (!adding) return store.remove(name).catch(() => unavailable);
         const category = resolveFilter(third ?? '正餐');
         if (!filters.has(category)) return invalidCategory;
-        return store.add(name, category).catch(() => unavailable);
+        return add(session, name, category).catch(() => unavailable);
       }
       if (parts.length > 2) return '用法是 /吃什么 [分类] [数量]，比如 /吃什么 面 3。';
       const numberOnly = parts.length === 1 && /^[+\-.\d]/.test(first);

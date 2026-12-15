@@ -1,12 +1,13 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { dirname, join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { dishes, filters } from './menu.mjs';
 
 const limit = 200;
 const key = name => name.normalize('NFKC').replace(/\s+/gu, '').toLowerCase();
 const builtin = new Set(dishes.map(item => key(item.name)));
 export const isBuiltin = name => builtin.has(key(name));
+const imageName = name => createHash('sha256').update(name).digest('hex') + '.jpg';
 
 export function validName(name) {
   return typeof name === 'string' && name.trim().length > 0 && [...name].length <= 30 &&
@@ -34,11 +35,11 @@ async function readMenu(file) {
   return items;
 }
 
-async function saveMenu(file, items) {
+async function save(file, data) {
   await mkdir(dirname(file), { recursive: true });
   const temp = `${file}.${randomUUID()}.tmp`;
   try {
-    await writeFile(temp, JSON.stringify(items, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    await writeFile(temp, data, { mode: 0o600, flag: 'wx' });
     await rename(temp, file);
   } catch (error) {
     await rm(temp, { force: true }).catch(() => {});
@@ -46,35 +47,75 @@ async function saveMenu(file, items) {
   }
 }
 
-// Each conversation has one plugin instance. Serialize the whole read/modify/
-// rename operation so simultaneous group messages cannot lose each other's edits.
 export function createStore(file = '/workspace/what-to-eat/custom.json') {
+  const saveMenu = items => save(file, JSON.stringify(items, null, 2) + '\n');
+  // Never interpret menu text or imageFile as a filesystem path.
+  const imagePath = item => join(dirname(file), item.token ? 'custom-images' : 'ai-images', imageName(item.name));
+  // A new entry with a recycled name must not inherit a previous in-flight job.
+  const tokens = new Map();
+  function snapshot(item) {
+    if (!tokens.has(item.name)) tokens.set(item.name, Symbol());
+    return { ...item, token: tokens.get(item.name) };
+  }
+
+  const current = item => tokens.get(item.name) === item.token;
+
+  // Only the local read/modify/rename steps are serialized. Network and decoding
+  // work never hold the menu lock, even when several members add dishes at once.
   let pending = Promise.resolve();
   function edit(operation) {
-    const work = pending.then(async () => {
-      const items = await readMenu(file);
-      const result = operation(items);
-      if (result.changed) await saveMenu(file, items);
-      return result.message;
-    });
+    const work = pending.then(async () => operation(await readMenu(file)));
     pending = work.catch(() => {});
     return work;
   }
   return {
-    read: () => pending.then(() => readMenu(file)),
-    add: (name, category) => edit(items => {
+    current,
+    read: () => edit(items => items.map(snapshot)),
+    add: (name, category) => edit(async items => {
       if (isBuiltin(name) || items.some(item => key(item.name) === key(name))) {
         return { message: '菜单里已经有这道了。' };
       }
       if (items.length >= limit) return { message: '群菜单已满 200 道，先删一道吧。' };
-      items.push({ name, category });
-      return { changed: true, message: `已添加「${name}」到${category === '正餐' ? '正餐/通用' : category}。` };
+      const item = { name, category };
+      items.push(item);
+      await saveMenu(items);
+      return { item: snapshot(item), message: `已添加「${name}」到${category === '正餐' ? '正餐/通用' : category}。` };
     }),
-    remove: name => edit(items => {
+    remove: name => edit(async items => {
       const index = items.findIndex(item => key(item.name) === key(name));
-      if (index < 0) return { message: isBuiltin(name) ? '内置菜品不能删除。' : '群菜单里没有这道菜。' };
+      if (index < 0) return isBuiltin(name) ? '内置菜品不能删除。' : '群菜单里没有这道菜。';
       const [removed] = items.splice(index, 1);
-      return { changed: true, message: `已删除「${removed.name}」。` };
+      await saveMenu(items);
+      const path = imagePath(snapshot(removed));
+      tokens.delete(removed.name);
+      const message = `已删除「${removed.name}」。`;
+      try { await rm(path, { force: true }); }
+      catch { return message + '本地配图清理失败。'; }
+      return message;
     }),
+    cachedPath(item) {
+      if (item.token && (!current(item) || item.imageFile !== imageName(item.name))) return;
+      return imagePath(item);
+    },
+    savePhoto(item, bytes) {
+      const path = imagePath(item);
+      if (!item.token) return save(path, bytes).then(() => path);
+      return edit(async items => {
+        const row = items.find(entry => entry.name === item.name);
+        if (!row || !current(item)) return;
+        await save(path, bytes);
+        const filename = imageName(item.name);
+        if (row.imageFile !== filename) {
+          row.imageFile = filename;
+          try { await saveMenu(items); }
+          catch (error) {
+            await rm(path, { force: true }).catch(() => {});
+            throw error;
+          }
+        }
+        item.imageFile = filename;
+        return path;
+      });
+    },
   };
 }

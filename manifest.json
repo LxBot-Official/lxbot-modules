@@ -212,21 +212,21 @@
       }
     },
     "groups/atlas/plugins/what_to_eat": {
-      "version": "a48e19a29ac9068ffde7138a6b2ec657a8f18a1479f90bc581311533590a69c1",
+      "version": "36e4d2a4f910f93d5f43b2cec7b6646126f9941cc6546f00b4ebd72f928dd232",
       "release": {
         "source": "standalone",
-        "revision": "8779f09161292a0253fd2a82c825117094a682a18c1c33f0f8789894ef2d3950",
-        "version": "a48e19a29ac9068ffde7138a6b2ec657a8f18a1479f90bc581311533590a69c1"
+        "revision": "05ae22f72aa0ed379fdf1dbd93324ace5ac3fc831509c5e68305ace51dc6793a",
+        "version": "36e4d2a4f910f93d5f43b2cec7b6646126f9941cc6546f00b4ebd72f928dd232"
       },
       "files": {
-        "README.md": "e13281ff9b5a95c2f650c89d72df39ff73acfc61",
-        "main.mjs": "b9b65cc16380df7cf164c3ed81602b41422a14a6",
+        "README.md": "da363f61c6bef74b639bc2774ab6ea338268a2a2",
+        "main.mjs": "b68d52ae2f23df3dfc132f4e9a9b1d2fb7eda57e",
         "menu.mjs": "998b06b298c1185340a6249a3736d2b37c977ad7",
-        "photos.mjs": "ecc940e9ce5b76c600d0884986bc9a47943806d9",
-        "photos.test.mjs": "0b3f6c50e533325dc08603cc843326102a3b11f4",
+        "photos.mjs": "b00352ff66ac5924afdcf4305ffad5be550a1f4f",
+        "photos.test.mjs": "a0305b5e57e781f2402969a6698cfe34330da877",
         "plugin.json": "65ef44fd9d066ecb1a2aa0b1fc51d06043f2789f",
-        "store.mjs": "29b1089d3fa6d0f14144e6bc60212050e4046495",
-        "test.mjs": "8fc187ca1333e74d46667a8597b041bcb3e47112"
+        "store.mjs": "06b4847ffd7b456d5d688ca44fdfc4debdc3699e",
+        "test.mjs": "8d7c011dedd7e26bdf2fb8a8fb372f3f9d4d42e4"
       }
     },
     "mcp/browser": {

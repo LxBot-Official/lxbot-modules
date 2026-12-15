@@ -221,8 +221,8 @@ test('affordable staples have a single place in the menu and participate in meal
 
 test('single picks via commands and each button return one photo in the same message', async t => {
   const calls = [];
-  const { ctx } = await load(t, { photo: async name => {
-    calls.push(name);
+  const { ctx } = await load(t, { photo: async item => {
+    calls.push(item.name);
     return `/workspace/mock/${calls.length}.jpg`;
   } });
   function check(message, filter) {
