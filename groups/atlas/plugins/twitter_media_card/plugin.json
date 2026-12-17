@@ -1,0 +1,6 @@
+{
+  "name": "twitter_media_card",
+  "description": "X 推文卡片并跟发公开图片和视频",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}
