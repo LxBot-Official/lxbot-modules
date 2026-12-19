@@ -41,6 +41,11 @@ const BINDING_CHANGED = "绑定信息已更新，请重新查询。";
 const DEFAULT_POLL_INTERVAL_MS = 30_000;
 const DEFAULT_POLL_TIMEOUT_MS = 10_000;
 const DEFAULT_NOTIFY_RENDER_TIMEOUT_MS = 12_000;
+// A valid no-game response can be a SteamKit2 roster gap or a short persona
+// update. Require repeated observations and a small wall-clock grace period
+// before ending a running game.
+const DEFAULT_GAME_STOP_CONFIRM_MS = 90_000;
+const DEFAULT_GAME_STOP_CONFIRM_SAMPLES = 2;
 const DEFAULT_CONCURRENCY = 3;
 const DEFAULT_IMAGE_CONCURRENCY = 4;
 const MAX_NOTE_LENGTH = 40;
@@ -389,7 +394,28 @@ function gameAppId(game) {
   return game.appId === undefined ? appIdFromUrl(game.gameImageUrl) : normalizeAppId(game.appId);
 }
 
-function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs, titles = new Map()) {
+function normalizeGameIdentityName(value) {
+  return String(value ?? "").normalize("NFKC").replace(/\s+/gu, " ").trim().toLocaleLowerCase("en-US");
+}
+
+function gameIdentity(game, gameName) {
+  if (!gameName) return null;
+  const appId = gameAppId(game);
+  if (appId) return `app:${appId}`;
+  const rawGameId = game?.gameId;
+  if (rawGameId !== undefined && rawGameId !== null && String(rawGameId) !== "0" && String(rawGameId) !== "4294967295") {
+    return `game:${String(rawGameId)}`;
+  }
+  const title = normalizeGameIdentityName(gameName);
+  if (!title) return null;
+  return `${game?.isNonSteam ? "nonsteam" : "name"}:${title}`;
+}
+
+function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs, titles = new Map(), options = {}) {
+  const stopConfirmMs = Number.isFinite(options.stopConfirmMs) && options.stopConfirmMs >= 0
+    ? options.stopConfirmMs : 0;
+  const stopConfirmSamples = Number.isInteger(options.stopConfirmSamples) && options.stopConfirmSamples >= 1
+    ? options.stopConfirmSamples : 1;
   const nextSnapshots = {};
   const events = [];
   const isoNow = new Date(nowMs).toISOString();
@@ -463,9 +489,22 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
     // AppIDs survive language, casing and title changes. If the old page had
     // no usable ID, keep its running timer over the one-time source change.
     const migration = fromApi && !prev.source;
-    const sameGame = source.gameId && prev.gameId ? source.gameId === prev.gameId :
-      appId && prevAppId ? appId === prevAppId :
-      (prevGame && currGame && (migration || prevGame === currGame));
+    const currentIdentity = currGame ? gameIdentity({ ...profile, ...source, appId }, currGame) : null;
+    const previousIdentity = prevGame ? gameIdentity(prev, prevGame) : null;
+    // Prefer a shared stable ID. When one source omits that ID, fall back to
+    // the normalized title so a Web API/SteamKit2 handoff cannot split a game.
+    // If both IDs are present and disagree, the game really changed.
+    let sameGame = false;
+    if (source.gameId && prev.gameId) sameGame = source.gameId === prev.gameId;
+    else if (appId && prevAppId) sameGame = appId === prevAppId;
+    else if (prevGame && currGame) {
+      sameGame = normalizeGameIdentityName(prevGame) === normalizeGameIdentityName(currGame) &&
+        Boolean(prev.isNonSteam) === isNonSteam;
+    }
+    // A legacy snapshot may only contain a title while the first API sample
+    // supplies an AppID. Preserve that session when both titles agree.
+    if (!sameGame && migration && prevGame && currGame &&
+        (normalizeGameIdentityName(prevGame) === normalizeGameIdentityName(currGame) || !prevAppId)) sameGame = true;
     if (sameGame && profile.unnamed && prevGame && prevGame.toLowerCase() !== `appid ${appId}` && ((appId && prevAppId === appId) ||
         (source.gameId && prev.gameId === source.gameId))) currGame = prevGame;
 
@@ -474,20 +513,34 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
     // A live friend update never waits for an additional start/switch poll.
     let startedAt = nowMs;
     if (prev.source === "steamkit2" && profile.source === "webapi" && currGame && !sameGame) {
-      const identity = source.gameId ? `game:${source.gameId}` : `name:${currGame}`;
+      const identity = currentIdentity || `name:${normalizeGameIdentityName(currGame)}`;
       if (prev.unconfirmedGame?.identity !== identity) {
-        const { unconfirmedStopAt, ...baseline } = prev;
+        const { unconfirmedStopAt, unconfirmedStopCount, ...baseline } = prev;
         nextSnapshots[uid] = { ...baseline, unconfirmedGame: { identity, at: nowMs } };
         continue;
       }
       startedAt = prev.unconfirmedGame.at;
     }
-    // A public profile can transiently omit all game fields. Confirm the
-    // absence on a second valid poll, measuring through the first observation.
-    if (fromApi && prevGame && !currGame && !Number.isFinite(prev.unconfirmedStopAt)) {
-      const { unconfirmedGame, ...baseline } = prev;
-      nextSnapshots[uid] = { ...baseline, unconfirmedStopAt: nowMs };
-      continue;
+    // A valid online/offline response without a game can be a transient
+    // SteamKit2 or Web API observation. Keep the running session while the
+    // same game has a chance to return. Old snapshots with only
+    // unconfirmedStopAt are treated as their first sample for migration.
+    if (prevGame && !currGame) {
+      const firstAbsentAt = Number.isFinite(prev.unconfirmedStopAt) ? prev.unconfirmedStopAt : nowMs;
+      const absentSamples = Number.isInteger(prev.unconfirmedStopCount)
+        ? Math.max(1, prev.unconfirmedStopCount) + 1
+        : Number.isFinite(prev.unconfirmedStopAt) ? 2 : 1;
+      const elapsed = Math.max(0, nowMs - firstAbsentAt);
+      const confirmed = absentSamples >= Math.max(stopConfirmSamples, fromApi ? 2 : 1) && elapsed >= stopConfirmMs;
+      if (!confirmed) {
+        const { unconfirmedGame, ...baseline } = prev;
+        nextSnapshots[uid] = {
+          ...baseline,
+          unconfirmedStopAt: firstAbsentAt,
+          unconfirmedStopCount: absentSamples,
+        };
+        continue;
+      }
     }
     const groupName = String(record?.displayName || record?.userId || "群友").trim();
     let nextGameStartedAt = null;
@@ -538,7 +591,9 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
       nextGameStartedAt = startedAt;
     } else if (prevGame && !currGame) {
       const startTs = Number.isFinite(prev.gameStartedAt) ? prev.gameStartedAt : nowMs;
-      const end = fromApi && Number.isFinite(prev.unconfirmedStopAt) ? prev.unconfirmedStopAt : nowMs;
+      // Use the first confirmed absence as the best estimate of the real exit
+      // time. The extra samples only establish that the absence was genuine.
+      const end = Number.isFinite(prev.unconfirmedStopAt) ? prev.unconfirmedStopAt : nowMs;
       const duration = formatDuration(end - startTs);
       events.push({
         kind: "stop",
@@ -643,6 +698,14 @@ function apply(ctx, config = {}) {
     typeof config.notifyRenderTimeoutMs === "number" && config.notifyRenderTimeoutMs >= 0
       ? config.notifyRenderTimeoutMs
       : DEFAULT_NOTIFY_RENDER_TIMEOUT_MS;
+  const gameStopConfirmMs =
+    typeof config.gameStopConfirmMs === "number" && config.gameStopConfirmMs >= 0
+      ? config.gameStopConfirmMs
+      : DEFAULT_GAME_STOP_CONFIRM_MS;
+  const gameStopConfirmSamples =
+    Number.isInteger(config.gameStopConfirmSamples) && config.gameStopConfirmSamples >= 1
+      ? config.gameStopConfirmSamples
+      : DEFAULT_GAME_STOP_CONFIRM_SAMPLES;
   const concurrency =
     typeof config.concurrency === "number" && config.concurrency > 0
       ? config.concurrency
@@ -1275,7 +1338,12 @@ function apply(ctx, config = {}) {
 
   const watch = installPolling(ctx, {
     logger, getPaths, wakeKey: WAKE_KEY, pollIntervalMs, pollTimeoutMs, notifyRenderTimeoutMs,
-    concurrency, now: nowFn, fetcher, summaries, computePollTransitions,
+    concurrency, now: nowFn, fetcher, summaries,
+    computePollTransitions: (records, profiles, snapshots, observed, titles) =>
+      computePollTransitions(records, profiles, snapshots, observed, titles, {
+        stopConfirmMs: gameStopConfirmMs,
+        stopConfirmSamples: gameStopConfirmSamples,
+      }),
     async render(events, nowMs, signal, titles) {
       // The same metadata supplies the localized caption and capsule. Keep
       // titles available for text even if the subsequent image rendering fails.
@@ -1398,6 +1466,8 @@ module.exports = {
   DEFAULT_POLL_INTERVAL_MS,
   DEFAULT_POLL_TIMEOUT_MS,
   DEFAULT_NOTIFY_RENDER_TIMEOUT_MS,
+  DEFAULT_GAME_STOP_CONFIRM_MS,
+  DEFAULT_GAME_STOP_CONFIRM_SAMPLES,
   HELP_TEXT,
   formatDuration,
   formatDisplayLabel,

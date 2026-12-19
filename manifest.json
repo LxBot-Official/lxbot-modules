@@ -165,7 +165,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "e2ff3098802da1bc0468c79a469f929bef8024789dbebef7dfd46c1012a59e54",
+      "version": "32b932c149ed795e37dc136124455d9ca437c81177abafdfe9d4e24374476420",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -179,8 +179,8 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "4fd2017048facd4a0532172335c416b3db149cfdda9ea3d1d0313276faa63f6e",
-        "version": "e2ff3098802da1bc0468c79a469f929bef8024789dbebef7dfd46c1012a59e54"
+        "revision": "e9f92f31d6f5f0e6a332b8b63c0af332d3e5d0a16c881822b4dc3451108254d7",
+        "version": "32b932c149ed795e37dc136124455d9ca437c81177abafdfe9d4e24374476420"
       },
       "files": {
         "README.md": "abcaf2e113ffccc0f8db0fafb044f77d304d0f8e",
@@ -213,7 +213,7 @@
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
         "itad.cjs": "f2f95a29a3c39dfeb23a37a705a80b36a82919e8",
         "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
-        "main.cjs": "a8a37f183c0bba06a9204bd4885c06d8c6e56c47",
+        "main.cjs": "6488395d88592eed139e7d33eba9f0a9635809b2",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
         "plugin.json": "544175a56f3096be40570d23f7219c3fc77442db",
         "poll.cjs": "d2d1c7265441ef6fd7244064817130cd3e228bdd",
@@ -223,17 +223,11 @@
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "5688765f3dd54f2c17c69d2e45cb363d0a51506a"
+        "test.cjs": "a6960b51afd9cef2b3eadb5925324676206b9cd3"
       }
     },
     "groups/atlas/plugins/twitter_media_card": {
       "version": "86aaa02b81ca9c6b34e5663200bb7aaeb032f1d53a525e03100d6f49a0e14a23",
-      "files": {
-        "main.cjs": "6fd3243c351bd013286c2029961ac7a4342a6378",
-        "plugin.json": "fdb5b1a6bdd73e1968b8519f4f156db694527e71",
-        "render_card.js": "044d066c326e1392034a12c18c70c73aec9b3103",
-        "test.cjs": "75d326d957ccf73e873c82cbe193f996c18fe421"
-      },
       "release": {
         "source": "standalone",
         "revision": "ee16e3e60f662de066143767211698dfc8ea7c6a528f050032b9b21e692066f1",
@@ -241,6 +235,12 @@
         "separate": [
           "test.cjs"
         ]
+      },
+      "files": {
+        "main.cjs": "6fd3243c351bd013286c2029961ac7a4342a6378",
+        "plugin.json": "fdb5b1a6bdd73e1968b8519f4f156db694527e71",
+        "render_card.js": "044d066c326e1392034a12c18c70c73aec9b3103",
+        "test.cjs": "75d326d957ccf73e873c82cbe193f996c18fe421"
       }
     },
     "groups/atlas/plugins/what_to_eat": {
