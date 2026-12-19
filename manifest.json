@@ -165,16 +165,16 @@
       }
     },
     "groups/atlas/plugins/pixiv_card": {
-      "version": "bd7c9b79b2825e4f8d80be861b7dda3aed548acdda233d87ff193c90c89af45f",
-      "files": {
-        "main.cjs": "304b0b0bf14cf9488f772c830baca94759a5b165",
-        "plugin.json": "be2e98285c3d8d3cd1dd3eae737e4081778fdcb2",
-        "test.cjs": "42fb3dc3bbbcf7461bf3b757b4e32ba5e6f7a828"
-      },
+      "version": "6268dabec39adc9f1bc78dba8c8d8e02badd56c7614027b992021b34adab7d35",
       "release": {
         "source": "standalone",
-        "revision": "7387fabce3dbb8fceff339061435569e92020150d17f8eecccba6fbf9187d671",
-        "version": "bd7c9b79b2825e4f8d80be861b7dda3aed548acdda233d87ff193c90c89af45f"
+        "revision": "9e7d72758b6679184c05b020bc5a464ce92b6c3adb4bc9d75354c120a0054305",
+        "version": "6268dabec39adc9f1bc78dba8c8d8e02badd56c7614027b992021b34adab7d35"
+      },
+      "files": {
+        "main.cjs": "66ca94616bd03897f8ff066bc095afe155972671",
+        "plugin.json": "be2e98285c3d8d3cd1dd3eae737e4081778fdcb2",
+        "test.cjs": "fdef93290a779808c89fc394e29088d19ad01d80"
       }
     },
     "groups/atlas/plugins/steam_friends": {

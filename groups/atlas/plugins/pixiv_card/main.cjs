@@ -270,7 +270,11 @@ function normalizePixivPayload(raw, id, canonicalUrl = `https://www.pixiv.net/ar
     throw new Error('Pixiv API returned no artwork data');
   }
 
-  const restriction = normalizeRestriction(body.xRestrict ?? body.xrestrict, body);
+  let restriction = normalizeRestriction(body.xRestrict ?? body.xrestrict, body);
+  // Anonymous Pixiv responses may expose the metadata while nulling every URL.
+  // Treat an explicit null urls field as a restricted preview so the renderer
+  // never turns that response into an ordinary empty-image card.
+  if (!restriction && body.urls === null) restriction = '受限';
   const urls = isPlainObject(body.urls) ? body.urls : {};
   const imageUrl = restriction ? '' : firstString(
     urls.original,
@@ -352,7 +356,9 @@ async function fetchPixivData(id, canonicalUrl, {
       });
       return normalizePixivPayload(raw, id, canonicalUrl);
     } catch (error) {
-      if (error?.isRestricted) return makeRestrictedCard(id, canonicalUrl, error.message);
+      if (error?.isRestricted || error?.statusCode === 401 || error?.statusCode === 403) {
+        return makeRestrictedCard(id, canonicalUrl, error.message);
+      }
       lastError = error;
       if (error?.statusCode === 404) continue;
     }
@@ -463,7 +469,7 @@ function renderSvg(card, previewDataUri = '') {
       <rect x="296" y="204" width="308" height="72" rx="36" fill="#241c34" fill-opacity=".88"/>
       ${textLine(level, 450, 251, 34, '#ffffff', 800, 'middle')}
       ${textLine('已隐藏预览图', 450, 315, 22, '#ffffff', 600, 'middle')}
-      ${textLine('该作品为受限内容，未下载或发送原图', 450, 350, 17, '#f4edf9', 500, 'middle')}
+      ${textLine(`该作品为${level}，已隐藏预览图`, 450, 350, 17, '#f4edf9', 500, 'middle')}
       ${common}
     </svg>`;
   }
