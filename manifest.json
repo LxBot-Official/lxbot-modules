@@ -164,6 +164,19 @@
         "test.cjs": "608efaf8c45a0bbce59405e6a396457ffc0fe487"
       }
     },
+    "groups/atlas/plugins/pixiv_card": {
+      "version": "bd7c9b79b2825e4f8d80be861b7dda3aed548acdda233d87ff193c90c89af45f",
+      "files": {
+        "main.cjs": "304b0b0bf14cf9488f772c830baca94759a5b165",
+        "plugin.json": "be2e98285c3d8d3cd1dd3eae737e4081778fdcb2",
+        "test.cjs": "42fb3dc3bbbcf7461bf3b757b4e32ba5e6f7a828"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "7387fabce3dbb8fceff339061435569e92020150d17f8eecccba6fbf9187d671",
+        "version": "bd7c9b79b2825e4f8d80be861b7dda3aed548acdda233d87ff193c90c89af45f"
+      }
+    },
     "groups/atlas/plugins/steam_friends": {
       "version": "7ae341c4dd2bfd5ab0a5976e2215de9833649c9d007af0ce1ab4a7ec5fffeccc",
       "dependencies": [
