@@ -1657,6 +1657,8 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
     now: () => nowMs,
     fetchStore: storeFixture,
     fetchImageBuffer: async () => TINY_PNG,
+    gameStopConfirmMs: 0,
+    gameStopConfirmSamples: 1,
     renderNotifyCard: async (payload) => {
       notifyCalls.push(payload);
       if (failNotifyRender) {
@@ -2065,6 +2067,8 @@ async function pollingHarness(t, { steam, paths = makeTmpPaths(t), config = {}, 
     renderStatusCard: async () => ({ png: TINY_PNG }),
     renderNotifyCard: async () => ({ png: TINY_PNG }),
     fetchImageBuffer: async () => TINY_PNG,
+    gameStopConfirmMs: 0,
+    gameStopConfirmSamples: 1,
     fetchProfile: async (id) => {
       h.fetches.push(id);
       return { steamId64: id, status: h.status, gameName: h.game };
@@ -2470,6 +2474,8 @@ test("offline SDK delivers real PNGs for a status command and a merged wake with
   const storeImage = "https://shared.fastly.steamstatic.com/apps/42/capsule_231x87.jpg";
   await harness.load(steamPlugin, {
     ...paths, now: () => now,
+    gameStopConfirmMs: 0,
+    gameStopConfirmSamples: 1,
     fetchStore: storeFixture, fetchTitle: emptyTitleSearch,
     fetchImageBuffer: async () => TINY_PNG,
     fetchProfile: async steamId64 => {
@@ -2960,6 +2966,8 @@ test("old English disk cache cannot shadow localized switch, status and stop cap
   const uri = id => `data:image/png;base64,${pngFor(id).toString('base64')}`;
   let app = 2835570;
   await harness.load(steamPlugin, { ...paths, now: () => now,
+    gameStopConfirmMs: 0,
+    gameStopConfirmSamples: 1,
     fetchProfile: async id => {
       const current = id.endsWith('1') ? app : 2835570;
       return { status: current ? 'in-game' : 'online', gameName: current === 4150720 ? 'Drunken Goddess Reflux' : 'Buckshot Roulette',
@@ -3202,7 +3210,10 @@ test("Web API migrates an enabled three-minute timer in place, one batch per 30 
   const config = { ...tickConfig(async url => {
     calls.push(batchIds(url));
     return summariesResponse([player(user2, game), player(user1, playing ? game : {})]);
-  }), renderNotifyCard: async ({events}) => { notifications.push(events); return { png: TINY_PNG }; } };
+  }), renderNotifyCard: async ({events}) => { notifications.push(events); return { png: TINY_PNG }; },
+    gameStopConfirmMs: TICK,
+    gameStopConfirmSamples: 2,
+  };
   const opts = { paths: old.paths, time: old.time, init: false, revision: "webapi", config };
   const h = await pollingHarness(t, opts);
   assert.equal(plugin.DEFAULT_POLL_INTERVAL_MS, TICK);
@@ -3332,6 +3343,79 @@ test("Web API a stalled send cannot consume the next scheduled wake or repeat de
   assert.equal(h.last().result,"ok");
   assert.equal(h.last().scheduled,true);
 });
+
+test("poll debounce ignores API failures, restores the same game without duplicate alerts, and confirms a real exit", async t => {
+  let phase = "playing";
+  const h = await pollingHarness(t, { config: {
+    pollIntervalMs: TICK,
+    gameStopConfirmMs: 2 * TICK,
+    gameStopConfirmSamples: 2,
+    renderNotifyCard: async () => { throw new Error("renderer unavailable"); },
+    fetchSummaries: async () => {
+      if (phase === "error") return new Response("gateway failure", { status: 503 });
+      return summariesResponse(phase === "playing" ? [player(user1, game)] : [player(user1)]);
+    },
+  } });
+  await h.wake();
+  const started = h.state().snapshots.u1.gameStartedAt;
+  assert.equal(h.sent.length, 1);
+  phase = "error";
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, started);
+  phase = "missing";
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 1);
+  phase = "playing";
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, started);
+  assert.equal(h.state().snapshots.u1.unconfirmedStopAt, undefined);
+  phase = "missing";
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 1);
+  h.tick(2 * TICK); await h.wake();
+  assert.equal(h.sent.length, 2);
+  assert.match(h.sent[1][0].attrs.content, /不玩 酒鬼女神的酒诡 了/);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, null);
+});
+
+test("poll debounce keeps a SteamKit2 game through Web API fallback and handles a later game switch", async t => {
+  let steamAvailable = true;
+  let current = liveGame("33554432", "非 Steam osu!");
+  const steam = { call: async method => {
+    assert.equal(method, "Friends.List");
+    if (!steamAvailable) throw new Error("temporary SteamKit2 outage");
+    return [live(user1, { game: current })];
+  } };
+  const h = await pollingHarness(t, {
+    steam,
+    config: {
+      pollIntervalMs: TICK,
+      gameStopConfirmMs: 2 * TICK,
+      gameStopConfirmSamples: 2,
+      renderNotifyCard: async () => { throw new Error("renderer unavailable"); },
+      fetchSummaries: async () => summariesResponse([player(user1, {
+        gameid: current?.gameId || "33554432", gameextrainfo: current?.name || "非 Steam osu!",      })]),
+    },
+  });
+  await h.wake();
+  const started = h.state().snapshots.u1.gameStartedAt;
+  assert.equal(h.sent.length, 1);
+  steamAvailable = false;
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, started);
+  assert.equal(h.state().snapshots.u1.gameName, "非 Steam osu!");
+  current = liveGame("730", "Counter-Strike 2");
+  steamAvailable = true;
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 2);
+  assert.match(h.sent[1][0].attrs.content, /开始玩 反恐精英2/);
+  assert.match(h.sent[1][0].attrs.content, /非 Steam osu!/);
+  assert.notEqual(h.state().snapshots.u1.gameStartedAt, started);
+});
+
 
 const { createPresenceReader } = require("./presence.cjs");
 const steamProvider = steam => ({ name: "steam_fixture", apply(ctx) { ctx.set("steam", steam); } });
@@ -3486,7 +3570,10 @@ test("SteamKit2 poll keeps one timer across renames and transient Web conflicts,
     const ids=batchIds(url);webRequests.push(ids);
     if (api===null) throw new Error("network");
     return summariesResponse(ids.map(id=>player(id,id===user1?api:{})));
-  }), renderNotifyCard:async ({events:batch})=>{events.push(...batch);return {png:TINY_PNG};} };
+  }), renderNotifyCard:async ({events:batch})=>{events.push(...batch);return {png:TINY_PNG};},
+    gameStopConfirmMs: 2 * TICK,
+    gameStopConfirmSamples: 2,
+  };
   const h=await pollingHarness(t,{steam,count:2,config});
   const step = async()=>{ h.tick(TICK);await h.wake(); };
   await Promise.all([h.wake(),h.wake()]);
