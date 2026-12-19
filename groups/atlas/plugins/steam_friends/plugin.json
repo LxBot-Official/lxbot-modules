@@ -1,6 +1,6 @@
 {
   "name": "steam_friends",
-  "description": "Steam 主号及小号绑定后主动申请好友、游戏库国区估价与单款查价、游戏状态和播报。群内绑定的好友状态优先使用 SteamKit2，缺失时回退 Web API。独立的 steam-invitations 定时任务通过 ctx.steam 自动接受收到的好友申请，不在群里发通知。",
+  "description": "Steam 主号及小号绑定后主动申请好友、游戏库国区估价与单款查价、游戏状态和播报。轮询播报只监听机器人已加好友的绑定账号并使用 SteamKit2，命令查询和绑定核验保留 Web API。独立的 steam-invitations 定时任务通过 ctx.steam 自动接受收到的好友申请，不在群里发通知。",
   "entry": "main.cjs",
   "test": "test.cjs"
 }

@@ -80,10 +80,13 @@ async function selectedFriends(ctx, ids, parent, timeoutMs = 1000) {
   return result;
 }
 
-function createPresenceReader(ctx, web, config = {}, resolveTitles = createTitleResolver(config)) {
+function createPresenceReader(ctx, web, config = {}, resolveTitles = createTitleResolver(config), options = {}) {
   const { friendsTimeoutMs, nameTimeoutMs = 1500 } = config;
+  const allowWebFallback = options.allowWebFallback !== false;
   const enrich = createRichPresenceResolver(ctx, config);
-  if (!web) return null; // Preserve Community-only fixtures.
+  // The command reader keeps its Community fallback. Polling uses the same
+  // SteamKit2 roster parser with allowWebFallback disabled below.
+  if (!web && allowWebFallback) return null;
   return async (requested, signal, verified, friends) => {
     const ids = [...new Set(requested)];
     const { profiles } = friends ?? await selectedFriends(ctx, ids, signal, friendsTimeoutMs);
@@ -91,12 +94,12 @@ function createPresenceReader(ctx, web, config = {}, resolveTitles = createTitle
     await Promise.all([resolveTitles(unnamed.map(profile => profile.appId), signal), enrich(profiles, signal)]);
     const missing = ids.filter(id => {
       const profile = profiles.get(id);
-      if (!profile) return true;
+      if (!profile) return allowWebFallback;
       if (profile.status !== "in-game" || profile.gameName) return false;
       if (profile.appId) profile.gameName = resolveTitles.cachedName(profile.appId);
       return !profile.gameName;
     });
-    if (!missing.length) return profiles;
+    if (!allowWebFallback || !missing.length) return profiles;
     // Reuse an account verification response on bind. When only a title is
     // missing, don't hold a complete status result for the full API timeout.
     const parent = ids.length === profiles.size ? deadline(signal, nameTimeoutMs) : signal;
@@ -120,4 +123,8 @@ function createPresenceReader(ctx, web, config = {}, resolveTitles = createTitle
   };
 }
 
-module.exports = { createPresenceReader, selectedFriends };
+function createSteamKitPresenceReader(ctx, config = {}, resolveTitles = createTitleResolver(config)) {
+  return createPresenceReader(ctx, null, config, resolveTitles, { allowWebFallback: false });
+}
+
+module.exports = { createPresenceReader, createSteamKitPresenceReader, selectedFriends };

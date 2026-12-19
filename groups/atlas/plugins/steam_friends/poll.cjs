@@ -3,7 +3,7 @@
 const { createHash, randomUUID } = require("node:crypto");
 const { accountKey, accountIndex } = require("./accounts.cjs");
 const { loadRecords, loadState, saveState, withStoreLock } = require("./store.cjs");
-const { bounded, mapWithConcurrency, UNKNOWN_GAME_LABEL } = require("./steam_profile.cjs");
+const { bounded, UNKNOWN_GAME_LABEL } = require("./steam_profile.cjs");
 
 const VALID = new Set(["in-game", "online", "offline", "private"]);
 function isUsableProfile(profile, steamId64) {
@@ -20,8 +20,8 @@ function withDeadline(signal, ms) {
 // If a host disappears while it is sending a message, its delivery is unknown.
 // Match only the same transition and binding on the next poll. No names in diagnostics.
 function attemptId(event, record, legacy = false) {
-  // Names can differ between the public page, API and translated responses.
-  // Still recognize an in-flight dispatch left by the pre-API revision.
+  // Names can differ between roster updates and translated responses.
+  // Still recognize an in-flight dispatch left by an older revision.
   const identity = (app, game, name) => legacy ? name : app ? ["app", app] : game ? ["game", game] : name;
   return createHash("sha256").update(JSON.stringify([
     accountKey(record), record.steamId64, record.updatedAt, event.kind,
@@ -35,7 +35,7 @@ function bindingId(record) {
 
 function installPolling(ctx, opts) {
   const { logger, getPaths, wakeKey, pollIntervalMs, pollTimeoutMs, notifyRenderTimeoutMs,
-    concurrency, now, fetcher, summaries, computePollTransitions, render } = opts;
+    now, pollReader, computePollTransitions, render } = opts;
   const lifetime = new AbortController();
   let active = null;
   const revision = ctx.pluginMeta?.revision || "local";
@@ -123,7 +123,7 @@ function installPolling(ctx, opts) {
         const last = Date.parse(state.updatedAt);
         poll.nextAt = Number.isFinite(last) ? Math.min(time, last) + pollIntervalMs : time;
       }
-      // Retain an earlier deadline, but migrate long pre-API intervals even
+      // Retain an earlier deadline, but migrate long legacy intervals even
       // when watch was already on. The epoch, snapshots and history survive.
       if (poll.intervalMs !== pollIntervalMs) {
         poll.nextAt = Math.min(poll.nextAt, time + pollIntervalMs);
@@ -182,28 +182,19 @@ function installPolling(ctx, opts) {
     // A partial timeout must not permanently starve the same tail of the list.
     records.sort((a, b) => age(a) - age(b));
     const ids = [...new Set(records.map(record => record.steamId64))];
-    const profiles = summaries ? await summaries(ids, deadline) : new Map();
+    // The poll reader is backed exclusively by SteamKit2 Friends.List. It
+    // returns only requested IDs present in that roster. A missing map entry
+    // means that this round supplied no valid observation, so transitions keep
+    // their previous snapshot until a later valid roster read.
+    const profiles = await pollReader(ids, deadline);
     signal.throwIfAborted();
-    if (summaries) {
-      entry.webapi = 0;
-      entry.steamkit2 = 0;
-    }
-    if (!summaries) await mapWithConcurrency(ids, concurrency, async (id) => {
-      signal.throwIfAborted();
-      try {
-        const profile = await bounded(() => fetcher.fetchProfile(id, { signal: deadline }), deadline);
-        profiles.set(id, profile);
-      } catch {
-        signal.throwIfAborted();
-        profiles.set(id, { status: "error", error: deadline.aborted ? "timeout" : "fetch" });
-      }
-    });
+    entry.webapi = 0;
+    entry.steamkit2 = 0;
     entry.total = records.length;
     for (const rec of records) {
       const profile = profiles.get(rec.steamId64);
       if (isUsableProfile(profile, rec.steamId64)) {
         entry.ok++;
-        if (profile.source === "webapi") entry.webapi++;
         if (profile.source === "steamkit2") entry.steamkit2++;
       } else {
         entry.failed++;
