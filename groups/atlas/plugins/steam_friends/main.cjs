@@ -4,7 +4,7 @@ const { installPolling, isUsableProfile } = require("./poll.cjs");
 const { accountKey, accountIndex, accountsFor, altsFor, countUnit, chooseAlt } = require("./accounts.cjs");
 const { createPricing } = require("./library_value.cjs");
 const { cleanText, createSummaryReader } = require("./player_summaries.cjs");
-const { createPresenceReader, selectedFriends } = require("./presence.cjs");
+const { createPresenceReader, createSteamKitPresenceReader, selectedFriends } = require("./presence.cjs");
 const { h } = require("@lxbot/plugin-sdk");
 const { createTitleResolver, displayEvent, displayName, displayCapsule, localizedCovers } = require("./game_titles.cjs");
 const { parseSteamIdentifier, fromSteamId64, profileUrlFor, inviteUrlFor } = require("./steam_id.cjs");
@@ -78,7 +78,7 @@ const HELP_TEXT = [
   "• /steam 解绑小号 [好友码] — 仅一个可省略（unbindalt）",
   "• /steam 查 <关键词或@某人> — 数字好友码、ID64 和状态",
   "• /steam 状态 [关键词/@某人] — 状态卡片",
-  "• /steam 播报 开|关 — 每 30 秒检查",
+  "• /steam 播报 开|关 — 每 30 秒检查已加好友的绑定账号",
   "• /steam 估价 [小号/alt/@某人/好友码/ID64] — 默认主号（value、worth）",
   "• /steam 查价 <游戏名或AppID> — 国区现价和史低（price）",
   "• /steam 帮助（help）",
@@ -434,8 +434,8 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
     }
 
     const currStatus = profile.status;
-    const fromApi = profile.source === "webapi" || profile.source === "steamkit2";
-    const source = fromApi ? { source: profile.source } : {};
+    const fromSteamKit = profile.source === "steamkit2";
+    const source = fromSteamKit ? { source: profile.source } : {};
     // Legacy shortcut sentinels are shared by unrelated games.
     const gameId = profile.gameId;
     if (currStatus === "in-game" && gameId && gameId !== "0" && gameId !== "4294967295") source.gameId = gameId;
@@ -486,13 +486,11 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
     const prevGame = prev.gameName || null;
     const prevGameImageUrl = prev.gameImageUrl || null;
     const prevAppId = prevGame ? gameAppId(prev) : null;
-    // AppIDs survive language, casing and title changes. If the old page had
-    // no usable ID, keep its running timer over the one-time source change.
-    const migration = fromApi && !prev.source;
-    const currentIdentity = currGame ? gameIdentity({ ...profile, ...source, appId }, currGame) : null;
-    const previousIdentity = prevGame ? gameIdentity(prev, prevGame) : null;
+    // AppIDs survive language, casing and title changes. If the old snapshot
+    // has no source marker, keep its running timer on the first SteamKit2 read.
+    const migration = fromSteamKit && !prev.source;
     // Prefer a shared stable ID. When one source omits that ID, fall back to
-    // the normalized title so a Web API/SteamKit2 handoff cannot split a game.
+    // the normalized title so a localized roster update cannot split a game.
     // If both IDs are present and disagree, the game really changed.
     let sameGame = false;
     if (source.gameId && prev.gameId) sameGame = source.gameId === prev.gameId;
@@ -501,37 +499,25 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
       sameGame = normalizeGameIdentityName(prevGame) === normalizeGameIdentityName(currGame) &&
         Boolean(prev.isNonSteam) === isNonSteam;
     }
-    // The first Web API sample after a legacy snapshot is a source migration.
+    // The first SteamKit2 sample after a legacy snapshot is a source migration.
     // Keep the existing session silently because legacy snapshots may lack an
     // AppID or use a different localized title.
     if (migration && prevGame && currGame) sameGame = true;
     if (sameGame && profile.unnamed && prevGame && prevGame.toLowerCase() !== `appid ${appId}` && ((appId && prevAppId === appId) ||
         (source.gameId && prev.gameId === source.gameId))) currGame = prevGame;
 
-    // On a service outage Web API may still show a game just closed or
-    // switched away from. Confirm only a contradictory fallback transition.
-    // A live friend update never waits for an additional start/switch poll.
+    // A valid SteamKit2 online/offline response without a game can be a
+    // transient roster observation. Keep the running session while the same
+    // game has a chance to return. Old snapshots with only unconfirmedStopAt
+    // are treated as their first sample for migration.
     let startedAt = nowMs;
-    if (prev.source === "steamkit2" && profile.source === "webapi" && currGame && !sameGame) {
-      const identity = currentIdentity || `name:${normalizeGameIdentityName(currGame)}`;
-      if (prev.unconfirmedGame?.identity !== identity) {
-        const { unconfirmedStopAt, unconfirmedStopCount, ...baseline } = prev;
-        nextSnapshots[uid] = { ...baseline, unconfirmedGame: { identity, at: nowMs } };
-        continue;
-      }
-      startedAt = prev.unconfirmedGame.at;
-    }
-    // A valid online/offline response without a game can be a transient
-    // SteamKit2 or Web API observation. Keep the running session while the
-    // same game has a chance to return. Old snapshots with only
-    // unconfirmedStopAt are treated as their first sample for migration.
     if (prevGame && !currGame) {
       const firstAbsentAt = Number.isFinite(prev.unconfirmedStopAt) ? prev.unconfirmedStopAt : nowMs;
       const absentSamples = Number.isInteger(prev.unconfirmedStopCount)
         ? Math.max(1, prev.unconfirmedStopCount) + 1
         : Number.isFinite(prev.unconfirmedStopAt) ? 2 : 1;
       const elapsed = Math.max(0, nowMs - firstAbsentAt);
-      const confirmed = absentSamples >= Math.max(stopConfirmSamples, fromApi ? 2 : 1) && elapsed >= stopConfirmMs;
+      const confirmed = absentSamples >= Math.max(stopConfirmSamples, fromSteamKit ? 2 : 1) && elapsed >= stopConfirmMs;
       if (!confirmed) {
         const { unconfirmedGame, ...baseline } = prev;
         nextSnapshots[uid] = {
@@ -734,7 +720,12 @@ function apply(ctx, config = {}) {
     priceDelayMs: config.priceDelayMs, priceTimeoutMs: config.priceTimeoutMs,
   });
   const web = createSummaryReader(config);
+  // Interactive commands retain their Web API verification and Community
+  // fallback. The periodic watcher gets a separate reader that can only
+  // consume the SteamKit2 Friends.List roster.
   const summaries = createPresenceReader(ctx, web, config, resolveTitles);
+  const pollContext = config.steam ? { steam: config.steam } : ctx;
+  const pollSummaries = createSteamKitPresenceReader(pollContext, config, resolveTitles);
   const fetcher = createProfileFetcher({
     fetchProfile: config.fetchProfile,
     fetchHtml: config.fetchHtml,
@@ -1338,7 +1329,7 @@ function apply(ctx, config = {}) {
 
   const watch = installPolling(ctx, {
     logger, getPaths, wakeKey: WAKE_KEY, pollIntervalMs, pollTimeoutMs, notifyRenderTimeoutMs,
-    concurrency, now: nowFn, fetcher, summaries,
+    now: nowFn, pollReader: pollSummaries,
     computePollTransitions: (records, profiles, snapshots, observed, titles) =>
       computePollTransitions(records, profiles, snapshots, observed, titles, {
         stopConfirmMs: gameStopConfirmMs,

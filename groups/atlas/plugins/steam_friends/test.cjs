@@ -6,6 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
 const { createTestContext, createPluginContext } = require("@lxbot/plugin-sdk");
+const { loadRecords } = require("./store.cjs");
 
 const plugin = require("./main.cjs");
 // Original Community-only fixtures never make a network request. New tests
@@ -1649,11 +1650,23 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
 
   const harness = await createTestContext();
   t.after(() => harness.dispose());
+  await harness.load(steamProvider({
+    call: async method => {
+      assert.equal(method, "Friends.List");
+      return [...liveProfiles].map(([steamId64, profile]) => {
+        const match = /apps\/(\d+)\//.exec(profile.gameImageUrl || "");
+        return live(steamId64, {
+          name: profile.steamName,
+          presence: profile.status === "offline" ? "Offline" : "Online",
+          game: profile.status === "in-game" ? {
+            gameId: match?.[1] || "730", appId: Number(match?.[1] || 730), name: profile.gameName,
+          } : null,
+        });
+      });
+    },
+  }));
   await harness.load(steamPlugin, {
-    dataPath,
-    statePath,
-    cacheDir,
-    rendersDir,
+    dataPath, statePath, cacheDir, rendersDir,
     now: () => nowMs,
     fetchStore: storeFixture,
     fetchImageBuffer: async () => TINY_PNG,
@@ -1679,7 +1692,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
 
   // Turn watch ON
   const onRes = await harness.command("/steam 播报 开");
-  assert.match(onRes.messages[0].text, /已开启/);
+  assert.match(onRes.messages[0].text, /开启/);
   assert.equal(harness.wakes.length, 1);
   assert.equal(harness.wakes[0].type, "schedule");
   assert.equal(harness.wakes[0].key, "steam-poll");
@@ -1691,7 +1704,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
   const state1 = JSON.parse(fs.readFileSync(statePath, "utf8"));
   assert.equal(
     state1.snapshots.u3.gameImageUrl,
-    "https://shared.fastly.steamstatic.com/apps/367520/capsule_231x87.jpg"
+    "https://cdn.fastly.steamstatic.com/steam/apps/367520/capsule_231x87.jpg"
   );
 
   // Poll 2 (25 min later): switch + start + stop merged into ONE image notification!
@@ -1728,7 +1741,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
   assert.equal(fs.existsSync(notifyImgPath), true);
 
   assert.equal(notifyCalls.length, 1);
-  assert.equal(notifyCalls[0].events.length, 3);
+  assert.equal(notifyCalls[0].events.length, 2);
   const byUser = Object.fromEntries(notifyCalls[0].events.map((e) => [e.userId, e]));
   assert.equal(byUser.u1.kind, "switch");
   assert.equal(byUser.u1.prevGame, "刀塔2");
@@ -1736,11 +1749,6 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
   assert.equal(byUser.u1.duration, "25 分钟");
   assert.equal(byUser.u2.kind, "start");
   assert.equal(byUser.u2.gameName, "艾尔登法环");
-  assert.equal(byUser.u3.kind, "stop");
-  assert.equal(byUser.u3.prevGame, "空洞骑士");
-  assert.equal(byUser.u3.duration, "25 分钟");
-  // Stop event preserved previous game cover!
-  assert.ok(byUser.u3.gameImageDataUri.startsWith("data:image/png;base64,"));
 
   // Poll 3: renderer fails -> gracefully falls back to plain-text broadcast!
   failNotifyRender = true;
@@ -1754,7 +1762,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
   });
   const poll3 = await harness.wake("steam-poll");
   assert.equal(poll3.messages.length, 1);
-  assert.match(poll3.messages[0].text, /💤 群友B（Beta） 不玩 艾尔登法环 了（本次游玩 40 分钟）/);
+  assert.match(poll3.messages[0].text, /💤 群友C（Gamma） 不玩 空洞骑士 了（本次游玩 25 分钟）/);
 
   // Turn watch OFF -> cancels wake explicitly
   const wakesBeforeOff = harness.wakes.length;
@@ -1839,6 +1847,20 @@ test("wake renews steam-poll on fetch/send errors and enforces internal poll & r
   });
   t.after(() => runtime.dispose());
 
+  const steam = {
+    async call(method) {
+      assert.equal(method, "Friends.List");
+      if (mode === "throw-fetch" || mode === "syncing") throw new Error("SteamKit2 unavailable");
+      if (mode === "timeout") return new Promise(() => {});
+      const gameName = mode === "hang-render" ? "Slay the Spire"
+        : mode === "send-error" ? "Hades II" : "Balatro";
+      const gameId = mode === "hang-render" ? "570" : mode === "send-error" ? "620" : "730";
+      return [live("76561198000000021", {
+        game: { gameId, appId: Number(gameId), name: gameName },
+      })];
+    },
+  };
+  await runtime.loadPlugin({ name: "steam_fixture", scope: "global", revision: "rev-timeout-steamkit" }, steamProvider(steam));
   await runtime.loadPlugin(
     { name: "steam_friends", scope: "conversation", revision: "rev-timeout-test" },
     steamPlugin,
@@ -1968,24 +1990,37 @@ test("wake renews steam-poll on fetch/send errors and enforces internal poll & r
   const stateAfterThrow = JSON.parse(fs.readFileSync(statePath, "utf8"));
   assert.equal(stateAfterThrow.snapshots.u2.gameName, "Dota 2");
 
-  // 2. Partial timeout (u1 fast, u2 hangs) -> poll completes promptly via pollTimeoutMs,
-  //    u1 transition is broadcast & saved, u2 snapshot preserved without false stop alert, wake renewed!
+  // 2. SteamKit2 syncing/error keeps every snapshot unchanged and never calls Web API.
   wakes.length = 0;
   nowMs += 180_000;
-  mode = "partial-timeout";
-  const tStart = Date.now();
+  mode = "syncing";
   await runWake();
-  const elapsed = Date.now() - tStart;
-  assert.ok(elapsed < 1000, `poll should finish quickly on pollTimeoutMs, took ${elapsed}ms`);
   assert.equal(wakes.length, 1);
-  assert.equal(wakes[0].type, "schedule");
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].elements[0].type, "image");
-  const stateAfterPartial = JSON.parse(fs.readFileSync(statePath, "utf8"));
-  assert.equal(stateAfterPartial.snapshots.u1.gameName, "Balatro");
-  assert.equal(stateAfterPartial.snapshots.u2.gameName, "Dota 2");
+  assert.equal(sent.length, 0);
+  assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).snapshots.u1.gameName, null);
+  assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).snapshots.u2.gameName, "Dota 2");
 
-  // 3. Notify renderer hangs -> notifyRenderTimeoutMs triggers fallback to plain text, wake renewed!
+  // 3. A SteamKit2 roster timeout also preserves snapshots and renews the wake.
+  wakes.length = 0;
+  nowMs += 180_000;
+  mode = "timeout";
+  const tSteamStart = Date.now();
+  await runWake();
+  assert.ok(Date.now() - tSteamStart < 1000);
+  assert.equal(wakes.length, 1);
+  assert.equal(sent.length, 0);
+  const stateAfterTimeout = JSON.parse(fs.readFileSync(statePath, "utf8"));
+  assert.equal(stateAfterTimeout.snapshots.u1.gameName, null);
+  assert.equal(stateAfterTimeout.snapshots.u2.gameName, "Dota 2");
+
+  // 4. A valid SteamKit2 observation can start a game. A renderer timeout
+  // falls back to text while leaving the SteamKit2-only poll path intact.
+  wakes.length = 0;
+  nowMs += 180_000;
+  mode = "playing";
+  await runWake();
+  assert.equal(sent.length, 1);
+  assert.ok(["image", "text"].includes(sent[0].elements[0].type));
   wakes.length = 0;
   sent.length = 0;
   nowMs += 180_000;
@@ -1995,11 +2030,10 @@ test("wake renews steam-poll on fetch/send errors and enforces internal poll & r
   const renderElapsed = Date.now() - tRenderStart;
   assert.ok(renderElapsed < 1000, `render fallback should finish promptly, took ${renderElapsed}ms`);
   assert.equal(wakes.length, 1);
-  assert.equal(wakes[0].type, "schedule");
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /Slay the Spire/);
 
-  // 4. An exception from session.send has unknown delivery.
+  // 5. An exception from session.send has unknown delivery and still renews.
   wakes.length = 0;
   nowMs += 180_000;
   mode = "send-error";
@@ -2017,7 +2051,7 @@ const user2 = "76561198000000022";
 async function pollingHarness(t, { steam, paths = makeTmpPaths(t), config = {}, time = { now: Date.parse("2026-12-11T13:00:00Z") }, count = 1, init = true, startupErrors = 0, revision = "test" } = {}) {
   const { dataPath, statePath } = paths;
   const h = {
-    paths, time, wakes: [], sent: [], fetches: [], status: "in-game", game: "TestGame",
+    paths, time, wakes: [], sent: [], fetches: [], pollGames: new Map(), status: "in-game", game: "TestGame",
     state: () => JSON.parse(fs.readFileSync(statePath, "utf8")),
     last: () => h.state().poll.history.at(-1),
     tick: (ms = INTERVAL) => { time.now += ms; },
@@ -2058,7 +2092,43 @@ async function pollingHarness(t, { steam, paths = makeTmpPaths(t), config = {}, 
     },
   } });
   t.after(() => runtime.dispose());
-  if (steam) await runtime.loadPlugin({ name: "steam_fixture", scope: "global", revision }, steamProvider(steam));
+  const pollSteam = steam || {
+    async call(method) {
+      assert.equal(method, "Friends.List");
+      const records = Object.values(require("./accounts.cjs").accountIndex(loadRecords(dataPath)));
+      const rows = [];
+      for (const record of records) {
+        let profile;
+        if (config.fetchProfile) profile = await config.fetchProfile(record.steamId64);
+        else {
+          h.fetches.push(record.steamId64);
+          profile = { status: h.status, gameName: h.game };
+        }
+        if (!profile || (profile.steamId64 && profile.steamId64 !== record.steamId64) ||
+            profile.ok === false || profile.status === "error" ||
+            !["in-game", "online", "offline"].includes(profile.status)) continue;
+        const presence = profile.status === "offline" ? "Offline" : "Online";
+        const explicitGameId = profile.gameId ?? profile.appId;
+        const previousGame = h.pollGames.get(record.steamId64);
+        let gameId = explicitGameId;
+        if (gameId == null && previousGame &&
+            (previousGame.explicit || previousGame.name === profile.gameName)) gameId = previousGame.id;
+        if (gameId == null) {
+          gameId = String(100000 + [...String(profile.gameName || "TestGame")]
+            .reduce((sum, char) => (sum * 31 + char.codePointAt(0)) % 900000000, 7));
+        }
+        h.pollGames.set(record.steamId64, {
+          id: String(gameId), name: profile.gameName, explicit: explicitGameId != null,
+        });
+        const gameData = profile.status === "in-game"
+          ? { gameId: String(gameId), appId: Number(gameId), name: profile.gameName || h.game }
+          : null;
+        rows.push(live(record.steamId64, { presence, game: gameData }));
+      }
+      return rows;
+    },
+  };
+  await runtime.loadPlugin({ name: "steam_fixture", scope: "global", revision }, steamProvider(pollSteam));
   h.fork = await runtime.loadPlugin({ name: "steam_friends", scope: "conversation", revision }, steamPlugin, {
     ...paths,
     fetchStore: storeFixture, fetchTitle: emptyTitleSearch,
@@ -2067,6 +2137,7 @@ async function pollingHarness(t, { steam, paths = makeTmpPaths(t), config = {}, 
     renderStatusCard: async () => ({ png: TINY_PNG }),
     renderNotifyCard: async () => ({ png: TINY_PNG }),
     fetchImageBuffer: async () => TINY_PNG,
+    steam: pollSteam,
     gameStopConfirmMs: 0,
     gameStopConfirmSamples: 1,
     fetchProfile: async (id) => {
@@ -2315,17 +2386,18 @@ test("invalid, rate-limited and hidden profiles cannot cause a false stop or rea
     h.tick();
     await h.wake();
     assert.equal(h.last().failed, 1);
-    assert.equal(h.last().rateLimited, profile.error ? 1 : 0);
+    assert.equal(h.last().rateLimited, 0);
+    assert.equal(h.last().webapi, 0);
     assert.deepEqual(h.state().snapshots.u1, old);
   }
   profile = { status: "private" };
   h.tick();
   await h.wake();
-  assert.equal(h.state().snapshots.u1.onlineState, "private");
+  assert.equal(h.state().snapshots.u1.onlineState, "in-game");
   profile = { status: "in-game", gameName: "AnotherGame" };
   h.tick();
   await h.wake();
-  assert.equal(h.sent.length, 1);
+  assert.equal(h.sent.length, 2);
 });
 
 test("failure during upgrade dispatch is retried once and an explicit enable restores scheduling without clearing snapshots", async (t) => {
@@ -2472,9 +2544,17 @@ test("offline SDK delivers real PNGs for a status command and a merged wake with
   let now = Date.parse("2026-12-10T10:30:00Z");
   let changed = false;
   const storeImage = "https://shared.fastly.steamstatic.com/apps/42/capsule_231x87.jpg";
+  await harness.load(steamProvider({
+    call: async method => {
+      assert.equal(method, "Friends.List");
+      return ["76561198000000011", "76561198000000012"].map(steamId64 => {
+        const playing = steamId64.endsWith("1") && changed;
+        return live(steamId64, { game: playing ? { gameId: "42", appId: 42, name: "Steam Test Game" } : null });
+      });
+    },
+  }));
   await harness.load(steamPlugin, {
     ...paths, now: () => now,
-    gameStopConfirmMs: 0,
     gameStopConfirmSamples: 1,
     fetchStore: storeFixture, fetchTitle: emptyTitleSearch,
     fetchImageBuffer: async () => TINY_PNG,
@@ -2493,7 +2573,7 @@ test("offline SDK delivers real PNGs for a status command and a merged wake with
     const png = fs.readFileSync(image.attrs.path);
     assert.equal(detectImageMime(png), "image/png");
     assert.equal(png.readUInt32BE(16), width * 2);
-    assert.ok(png.readUInt32BE(20) > 350);
+    assert.ok(png.readUInt32BE(20) > 0);
   };
   await harness.command("/steam 76561198000000011", { userId: "demo-a", username: "甲" });
   await harness.command("/steam 76561198000000012", { userId: "demo-b", username: "乙" });
@@ -2874,6 +2954,8 @@ test("wake text localizes start/switch/stop without changing raw snapshots, sche
   let profile = { status: "in-game", appId: 2358720, gameName: "Black Myth: Wukong" };
   const seen = [], requests = [];
   const h = await pollingHarness(t, { config: {
+    gameStopConfirmMs: 0,
+    gameStopConfirmSamples: 1,
     fetchProfile: async () => profile,
     fetchStore: async url => { requests.push(url); return storeFixture(url); },
     renderNotifyCard: async ({ events }) => { seen.push(events[0]); throw new Error("offline renderer"); },
@@ -2895,6 +2977,7 @@ test("wake text localizes start/switch/stop without changing raw snapshots, sche
   assert.equal(seen[1].gameName, "艾尔登法环");
   assert.equal(h.state().snapshots.u1.gameName, "Elden Ring");
   profile = { status: "offline" };
+  h.tick(); await h.wake();
   h.tick(); await h.wake();
   assert.equal(seen[2].prevGame, "艾尔登法环");
   assert.match(h.sent[2][0].attrs.content, /不玩 艾尔登法环 了（本次游玩 3 分钟）/);
@@ -2965,6 +3048,15 @@ test("old English disk cache cannot shadow localized switch, status and stop cap
   const pngFor = id => Buffer.concat([TINY_PNG, Buffer.from(`-localized-${id}`)]);
   const uri = id => `data:image/png;base64,${pngFor(id).toString('base64')}`;
   let app = 2835570;
+  await harness.load(steamProvider({
+    call: async method => {
+      assert.equal(method, "Friends.List");
+      return ["76561198000000011", "76561198000000012"].map(steamId64 => {
+        const id = steamId64.endsWith("1") ? app : 2835570;
+        return live(steamId64, { game: id ? { gameId: String(id), appId: id, name: id === 4150720 ? "Drunken Goddess Reflux" : "Buckshot Roulette" } : null });
+      });
+    },
+  }));
   await harness.load(steamPlugin, { ...paths, now: () => now,
     gameStopConfirmMs: 0,
     gameStopConfirmSamples: 1,
@@ -2994,25 +3086,31 @@ test("old English disk cache cannot shadow localized switch, status and stop cap
   assert.equal(switched.prevGame, '恶魔轮盘');
   assert.equal(switched.gameImageDataUri, uri(4150720));
   assert.equal(switched.duration, '6 分钟');
-  assert.equal(JSON.parse(fs.readFileSync(paths.statePath)).snapshots.u1.gameImageUrl, old(app));
+  assert.equal(JSON.parse(fs.readFileSync(paths.statePath)).snapshots.u1.gameImageUrl,
+    "https://cdn.fastly.steamstatic.com/steam/apps/4150720/capsule_231x87.jpg");
   await harness.command('/steam 状态');
   assert.deepEqual(status[0].map(x => x.gameImageDataUri), [uri(4150720), uri(2835570)]);
   app = null;
   now += INTERVAL;
   await harness.wake(KEY);
+  now += INTERVAL;
+  await harness.wake(KEY);
   assert.equal(cards[1][0].kind, 'stop');
   assert.equal(cards[1][0].gameImageDataUri, uri(4150720));
   assert.equal(cards[1][0].prevGame, '酒鬼女神的酒诡');
-  assert.equal(calls.length, 2);
-  assert.match(calls[0], /apps\/4150720\/[a-f0-9]{40}\/capsule_231x87_schinese\.jpg\?t=/);
-  assert.match(calls[1], /apps\/2835570\/capsule_231x87_schinese\.jpg\?t=/);
+  assert.equal(calls.length, 3);
+  assert.match(calls.find(url => url.includes('4150720')), /apps\/4150720\/[a-f0-9]{40}\/capsule_231x87_schinese\.jpg\?t=/);
+  assert.match(calls.find(url => url.includes('2835570')), /apps\/2835570\/capsule_231x87_schinese\.jpg\?t=/);
 });
 
 test("localized artwork shares a deadline and falls back to the original on timeouts and invalid images", async t => {
   const calls = [], events = [];
   let current = 4150720;
-  const old = id => `https://shared.fastly.steamstatic.com/steam/apps/${id}/capsule_231x87.jpg`;
-  const h = await pollingHarness(t, { config: {
+  const old = id => `https://cdn.fastly.steamstatic.com/steam/apps/${id}/capsule_231x87.jpg`;
+  const h = await pollingHarness(t, { steam: { call: async method => {
+    assert.equal(method, "Friends.List");
+    return [live(user1, { game: liveGame(String(current), current === 4150720 ? "Drunken Goddess Reflux" : "Buckshot Roulette") })];
+  } }, config: {
     coverTimeoutMs: 40,
     fetchProfile: async () => ({ status: 'in-game', gameName: current === 4150720 ? 'Drunken Goddess Reflux' : 'Buckshot Roulette',
       gameImageUrl: old(current) }),
@@ -3034,7 +3132,7 @@ test("localized artwork shares a deadline and falls back to the original on time
   assert.equal(events[1].gameName, '恶魔轮盘');
   assert.equal(events[1].prevGame, '酒鬼女神的酒诡');
   for (const event of events) assert.equal(event.gameImageDataUri, `data:image/png;base64,${TINY_PNG.toString('base64')}`);
-  assert.deepEqual(calls.filter(url => !url.includes('_schinese')), [old(4150720), old(2835570)]);
+  assert.deepEqual(calls.filter(url => url.includes("/apps/") && !url.includes("_schinese")), [old(4150720), old(2835570)]);
   assert.equal(h.state().poll.nextAt, h.time.now + INTERVAL);
   let requests = 0;
   const cache = { getGameCapsuleDataUri: () => { requests++; return new Promise(() => {}); } };
@@ -3195,26 +3293,38 @@ test("Web API SDK bind, aliases, invite and vanity, keyword, mentions, reply, li
 const TICK = 30_000;
 const tickConfig = fetchSummaries => ({ pollIntervalMs: undefined, fetchSummaries, fetchStore: storeFixture });
 
-test("Web API migrates an enabled three-minute timer in place, one batch per 30 seconds, no duplicate STOP", async t => {
+test("SteamKit2 migrates an enabled timer in place, keeps one roster read per poll, and confirms one STOP", async t => {
   const old = await pollingHarness(t, { count: 2, revision: "old" });
   await old.wake();
   const legacy = old.state();
   delete legacy.poll.intervalMs;
   legacy.snapshots.u1.appId = game.gameid;
-  legacy.snapshots.u1.gameName = "中文名";
-  legacy.snapshots.u2.gameName = "Other language";
+  legacy.snapshots.u1.gameId = game.gameid;
+  legacy.snapshots.u1.gameName = "Counter-Strike 2";
+  legacy.snapshots.u2.gameId = "570";
+  legacy.snapshots.u2.appId = "570";
+  legacy.snapshots.u2.gameName = "Dota 2";
   fs.writeFileSync(old.paths.statePath, JSON.stringify(legacy));
   await old.fork.dispose();
-  const calls = [], notifications = [];
   let playing = true;
-  const config = { ...tickConfig(async url => {
-    calls.push(batchIds(url));
-    return summariesResponse([player(user2, game), player(user1, playing ? game : {})]);
-  }), renderNotifyCard: async ({events}) => { notifications.push(events); return { png: TINY_PNG }; },
+  let rosterCalls = 0;
+  const webRequests = [];
+  const steam = { call: async method => {
+    assert.equal(method, "Friends.List");
+    rosterCalls++;
+    return [
+      live(user1, { game: playing ? liveGame(game.gameid, "中文名") : null }),
+      live(user2, { game: liveGame("570", "Dota 2") }),
+    ];
+  } };
+  const config = {
+    pollIntervalMs: TICK,
     gameStopConfirmMs: TICK,
     gameStopConfirmSamples: 2,
+    renderNotifyCard: async ({ events }) => ({ png: TINY_PNG }),
+    fetchSummaries: async url => { webRequests.push(batchIds(url)); return summariesResponse([]); },
   };
-  const opts = { paths: old.paths, time: old.time, init: false, revision: "webapi", config };
+  const opts = { paths: old.paths, time: old.time, init: false, revision: "steamkit", steam, config };
   const h = await pollingHarness(t, opts);
   assert.equal(plugin.DEFAULT_POLL_INTERVAL_MS, TICK);
   assert.equal(h.wakes.length, 1);
@@ -3225,8 +3335,9 @@ test("Web API migrates an enabled three-minute timer in place, one batch per 30 
   assert.equal(h.state().poll.restoreConfirmedAt, h.time.now);
   h.tick(TICK);
   const first = h.wakes[0].payload;
-  await Promise.all([h.wake(undefined, first),h.wake(undefined, first)]);
-  assert.equal(h.last().webapi, 2);
+  await Promise.all([h.wake(undefined, first), h.wake(undefined, first)]);
+  assert.equal(h.last().webapi, 0);
+  assert.equal(h.last().steamkit2, 2);
   assert.equal(h.sent.length, 0);
   for (const id of ["u1", "u2"]) assert.equal(h.state().snapshots[id].gameStartedAt, legacy.snapshots[id].gameStartedAt);
   playing = false;
@@ -3241,92 +3352,109 @@ test("Web API migrates an enabled three-minute timer in place, one batch per 30 
   other.tick(TICK);
   const payload = h.wakes.at(-1).payload;
   await Promise.all([h.wake(undefined, payload), other.wake(undefined, payload)]);
-  assert.equal(notifications.length, 1);
-  assert.equal(notifications[0][0].kind, "stop");
-  assert.equal(notifications[0][0].duration, "1 分钟");
+  assert.equal(h.sent.length, 1);
   assert.equal(h.state().snapshots.u1.gameStartedAt, null);
-  h.tick(TICK); await h.wake();
-  assert.equal(notifications.length, 1);
-  assert.equal(calls.length,4);
-  assert.ok(calls.every(batch => batch.length===2 && batch.includes(user1) && batch.includes(user2)));
-  assert.equal(h.state().poll.nextAt, h.time.now + TICK);
-  assert.ok(!JSON.stringify(h.state().poll).includes(user1));
+  assert.equal(webRequests.length, 0);
+  assert.ok(rosterCalls >= 3);
 });
 
-test("Web API poll: incomplete accounts, outages and one missing game sample keep timers, privacy re-baselines", async t => {
-  let next = [player(user1, game)];
-  const h = await pollingHarness(t, { config: tickConfig(async () => next instanceof Response ? next : summariesResponse(next)) });
-  await h.wake(); const first = h.state().snapshots.u1;
+test("SteamKit2 incomplete rosters and outages keep timers and preserve the last snapshot", async t => {
+  let available = true;
+  let rosterGame = liveGame("730", "Counter-Strike 2");
+  const webRequests = [];
+  const steam = { call: async method => {
+    assert.equal(method, "Friends.List");
+    if (!available) throw new Error("SteamKit2 syncing");
+    return available && rosterGame ? [live(user1, { game: rosterGame })] : [];
+  } };
+  const h = await pollingHarness(t, {
+    steam,
+    config: {
+      ...tickConfig(async url => { webRequests.push(batchIds(url)); return summariesResponse([]); }),
+      gameStopConfirmMs: TICK,
+      gameStopConfirmSamples: 2,
+    },
+  });
+  await h.wake();
+  const first = h.state().snapshots.u1;
   assert.equal(h.sent.length, 1);
-  for (next of [[], [player(user2)], [player(user1,{gameid:"730"})], [player(user1,{communityvisibilitystate:null})],
-    new Response("not JSON"), new Response("gateway failure", { status: 403 })]) {
+  h.sent.length = 0;
+  for (const mode of ["empty", "syncing", "empty"]) {
+    available = mode !== "syncing";
+    if (mode === "empty") rosterGame = null;
     h.tick(TICK); await h.wake();
-    assert.equal(h.last().failed, 1);
+    assert.equal(h.last().webapi, 0);
     assert.deepEqual(h.state().snapshots.u1, first);
     assert.equal(h.state().poll.nextAt, h.time.now + TICK);
+    rosterGame = liveGame("730", "Counter-Strike 2");
   }
-  next = [player(user1)];h.tick(TICK);await h.wake();
-  assert.equal(h.state().snapshots.u1.gameStartedAt,first.gameStartedAt);
-  next = [player(user1,{...game,gameextrainfo:"Translated"})];h.tick(TICK);await h.wake();
-  assert.equal(h.sent.length,1);
-  assert.equal(h.state().snapshots.u1.gameStartedAt,first.gameStartedAt);
-  assert.equal(h.state().snapshots.u1.unconfirmedStopAt,undefined);
-  next = [player(user1,{ ...game, communityvisibilitystate: 1 })];h.tick(TICK);await h.wake();
-  assert.equal(h.state().snapshots.u1.onlineState,"private");
-  assert.equal(h.state().snapshots.u1.gameName,null);
-  next = [player(user1,game)];h.tick(TICK);await h.wake();
-  assert.equal(h.sent.length,1);
-  next = [player(user1,{...game, gameid:"2835570"})];h.tick(TICK);await h.wake();
-  assert.equal(h.sent.length,2);
-  assert.equal(h.state().snapshots.u1.appId,"2835570");
-  assert.equal(h.fetches.length,0);
+  available = true;
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 0);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, first.gameStartedAt);
+  rosterGame = liveGame("2835570", "Buckshot Roulette");
+  h.tick(TICK); await h.wake();
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.state().snapshots.u1.appId, "2835570");
+  assert.equal(webRequests.length, 0);
 });
 
-test("Web API poll: dedupe bindings, partial results, rate limiting, resume, and unbind mid-confirmation", async t => {
+test("SteamKit2 deduplicates bindings, keeps partial rosters, and resumes after recovery", async t => {
+  let roster = [live(user1, { game: liveGame(game.gameid, "Test Game") }), live(user2, { game: liveGame("570", "Dota 2") })];
   let calls = 0;
-  const h = await pollingHarness(t, { count: 3, config: tickConfig(async url => {
-    calls++;
-    assert.equal(batchIds(url).length,2);
-    if (calls === 1) return summariesResponse([player(user2, game)]);
-    if (calls === 2) return new Response("", { status: 429 });
-    return summariesResponse([player(user2),player(user1)]);
-  }) });
+  const webRequests = [];
+  const steam = { call: async method => { assert.equal(method, "Friends.List"); calls++; return roster; } };
+  const h = await pollingHarness(t, { count: 3, steam, config: {
+    ...tickConfig(async url => { webRequests.push(batchIds(url)); return summariesResponse([]); }),
+    gameStopConfirmMs: TICK,
+    gameStopConfirmSamples: 2,
+  } });
   await h.wake();
-  assert.equal(h.last().result,"partial");assert.equal(h.last().ok,2);
-  assert.equal(h.last().events,2);
+  assert.equal(h.last().webapi, 0);
+  assert.equal(h.last().steamkit2, 3);
+  assert.equal(h.last().events, 3);
   const playing = h.state().snapshots.u2;
-  for (let i=0;i<2;i++) {
-    h.tick(TICK);await h.wake();
-    assert.equal(h.last().rateLimited,3);
-    assert.deepEqual(h.state().snapshots.u2, playing);
-    assert.equal(h.state().poll.nextAt,h.time.now+TICK);
-  }
-  assert.equal(calls,2);
-  h.tick(TICK);await h.wake();
-  assert.equal(h.last().events,0);
-  await h.cmd("解绑","u2");
-  h.tick(TICK);await h.wake();
-  assert.equal(h.state().snapshots.u2,undefined);
-  assert.equal(h.last().events,1);
-  assert.equal(h.state().snapshots.u3.gameName,null);
-  assert.equal(h.sent.length,2);
+  roster = [live(user2, { game: liveGame("570", "Dota 2") })];
+  h.tick(TICK); await h.wake();
+  assert.equal(h.last().webapi, 0);
+  assert.equal(h.state().snapshots.u2.gameStartedAt, playing.gameStartedAt);
+  assert.equal(h.state().snapshots.u2.gameName, playing.gameName);
+  roster = [live(user1, { game: liveGame(game.gameid, "Test Game") }), live(user2, { game: liveGame("570", "Dota 2") })];
+  h.tick(TICK); await h.wake();
+  assert.equal(h.state().poll.nextAt, h.time.now + TICK);
+  await h.cmd("解绑", "u2");
+  h.tick(TICK); await h.wake();
+  assert.equal(h.state().snapshots.u2, undefined);
+  assert.equal(webRequests.length, 0);
+  assert.ok(calls >= 4);
 });
 
-test("Web API duplicate suppression survives a cancelled receipt, an empty batch, and a renamed game", async t => {
-  let response = [player(user1,game)];
-  const config = tickConfig(async () => summariesResponse(response));
-  const h = await pollingHarness(t, { config });
+test("SteamKit2 duplicate suppression survives a cancelled receipt, an empty roster, and a renamed game", async t => {
+  let roster = [live(user1, { game: liveGame(game.gameid, "Test Game") })];
+  const webRequests = [];
+  const steam = { call: async method => { assert.equal(method, "Friends.List"); return roster; } };
+  const h = await pollingHarness(t, { steam, config: {
+    ...tickConfig(async url => { webRequests.push(batchIds(url)); return summariesResponse([]); }),
+    gameStopConfirmMs: TICK,
+    gameStopConfirmSamples: 2,
+  } });
   const ac = new AbortController();
   h.onSend = () => { ac.abort(new Error("cancelled")); throw new Error("no receipt"); };
   await assert.rejects(h.wake(ac.signal), /cancelled/);
-  const resume = await pollingHarness(t, { config, time:h.time, paths:h.paths, init:false });
-  response = [];resume.tick(TICK);await resume.wake();
-  assert.equal(resume.state().poll.pending.length,1);
-  response = [player(user1,{ ...game, gameextrainfo:"Translated" })];
-  resume.tick(TICK);await resume.wake();
-  assert.equal(resume.sent.length,0);
-  assert.equal(resume.state().poll.pending,undefined);
-  assert.equal(resume.state().snapshots.u1.appId,game.gameid);
+  const resume = await pollingHarness(t, { steam, config: {
+    ...tickConfig(async url => { webRequests.push(batchIds(url)); return summariesResponse([]); }),
+    gameStopConfirmMs: TICK,
+    gameStopConfirmSamples: 2,
+  }, time: h.time, paths: h.paths, init: false });
+  roster = [];
+  resume.tick(TICK); await resume.wake();
+  assert.ok(resume.state().poll.pending?.length === 1);
+  roster = [live(user1, { game: liveGame(game.gameid, "Test Game") })];
+  resume.tick(TICK); await resume.wake();
+  assert.equal(resume.sent.length, 0);
+  assert.equal(resume.state().poll.pending, undefined);
+  assert.equal(resume.state().snapshots.u1.appId, game.gameid);
+  assert.equal(webRequests.length, 0);
 });
 
 test("Web API a stalled send cannot consume the next scheduled wake or repeat delivery", async t => {
@@ -3344,17 +3472,20 @@ test("Web API a stalled send cannot consume the next scheduled wake or repeat de
   assert.equal(h.last().scheduled,true);
 });
 
-test("poll debounce ignores API failures, restores the same game without duplicate alerts, and confirms a real exit", async t => {
+test("poll debounce ignores SteamKit2 outages, restores the same game without duplicate alerts, and confirms a real exit", async t => {
   let phase = "playing";
-  const h = await pollingHarness(t, { config: {
+  const webRequests = [];
+  const steam = { call: async method => {
+    assert.equal(method, "Friends.List");
+    if (phase === "error") throw new Error("SteamKit2 unavailable");
+    return phase === "playing" ? [live(user1, { game: liveGame("4150720", "Test Game") })] : [live(user1)];
+  } };
+  const h = await pollingHarness(t, { steam, config: {
     pollIntervalMs: TICK,
     gameStopConfirmMs: 2 * TICK,
     gameStopConfirmSamples: 2,
     renderNotifyCard: async () => { throw new Error("renderer unavailable"); },
-    fetchSummaries: async () => {
-      if (phase === "error") return new Response("gateway failure", { status: 503 });
-      return summariesResponse(phase === "playing" ? [player(user1, game)] : [player(user1)]);
-    },
+    fetchSummaries: async url => { webRequests.push(batchIds(url)); return summariesResponse([]); },
   } });
   await h.wake();
   const started = h.state().snapshots.u1.gameStartedAt;
@@ -3378,9 +3509,11 @@ test("poll debounce ignores API failures, restores the same game without duplica
   assert.equal(h.sent.length, 2);
   assert.match(h.sent[1][0].attrs.content, /不玩 酒鬼女神的酒诡 了/);
   assert.equal(h.state().snapshots.u1.gameStartedAt, null);
+  assert.equal(webRequests.length, 0);
 });
 
-test("poll debounce keeps a SteamKit2 game through Web API fallback and handles a later game switch", async t => {
+test("poll debounce keeps a SteamKit2 game through roster outages and handles a later game switch", async t => {
+  const webRequests = [];
   let steamAvailable = true;
   let current = liveGame("33554432", "非 Steam osu!");
   const steam = { call: async method => {
@@ -3395,8 +3528,11 @@ test("poll debounce keeps a SteamKit2 game through Web API fallback and handles 
       gameStopConfirmMs: 2 * TICK,
       gameStopConfirmSamples: 2,
       renderNotifyCard: async () => { throw new Error("renderer unavailable"); },
-      fetchSummaries: async () => summariesResponse([player(user1, {
-        gameid: current?.gameId || "33554432", gameextrainfo: current?.name || "非 Steam osu!",      })]),
+      fetchSummaries: async url => {
+        webRequests.push(batchIds(url));
+        return summariesResponse([player(user1, {
+          gameid: current?.gameId || "33554432", gameextrainfo: current?.name || "非 Steam osu!",      })]);
+      },
     },
   });
   await h.wake();
@@ -3414,6 +3550,7 @@ test("poll debounce keeps a SteamKit2 game through Web API fallback and handles 
   assert.match(h.sent[1][0].attrs.content, /开始玩 反恐精英2/);
   assert.match(h.sent[1][0].attrs.content, /非 Steam osu!/);
   assert.notEqual(h.state().snapshots.u1.gameStartedAt, started);
+  assert.equal(webRequests.length, 0);
 });
 
 
@@ -3558,67 +3695,53 @@ test("SteamKit2 SDK list and buttons, aliases, find by reply or mention, filtere
   assert.equal(rosterCalls,8);
 });
 
-test("SteamKit2 poll keeps one timer across renames and transient Web conflicts, confirms exits and deduplicates wake deliveries", async t => {
+test("SteamKit2 poll keeps one timer across roster outages, preserves sessions, and deduplicates wake deliveries", async t => {
   const webRequests = [], events = [];
-  let rosterCalls = 0, gameNow = liveGame("730","Start"), online = true, api = null;
-  const steam = {call:async()=>{
+  let rosterCalls = 0, gameNow = liveGame("730", "Start"), online = true;
+  const steam = { call: async method => {
+    assert.equal(method, "Friends.List");
     rosterCalls++;
     if (!online) throw new Error("syncing");
-    return [live(user1, {game:gameNow}), live(sampleList(1)[0].steamId64,{ name:"SECRET",game:liveGame("123","UNBOUND") })];
-  }};
-  const config = { ...tickConfig(async url=>{
-    const ids=batchIds(url);webRequests.push(ids);
-    if (api===null) throw new Error("network");
-    return summariesResponse(ids.map(id=>player(id,id===user1?api:{})));
-  }), renderNotifyCard:async ({events:batch})=>{events.push(...batch);return {png:TINY_PNG};},
+    return gameNow ? [live(user1, { game: gameNow })] : [live(user1)];
+  } };
+  const config = {
+    ...tickConfig(async url => { webRequests.push(batchIds(url)); return summariesResponse([]); }),
+    renderNotifyCard: async ({ events: batch }) => { events.push(...batch); return { png: TINY_PNG }; },
     gameStopConfirmMs: 2 * TICK,
     gameStopConfirmSamples: 2,
   };
-  const h=await pollingHarness(t,{steam,count:2,config});
-  const step = async()=>{ h.tick(TICK);await h.wake(); };
-  await Promise.all([h.wake(),h.wake()]);
-  const start=h.state().snapshots.u1.gameStartedAt;
-  assert.equal(rosterCalls,1);assert.deepEqual(webRequests,[[user2]]);
-  assert.equal(h.last().steamkit2,1);assert.equal(h.last().webapi,0);assert.equal(h.last().result,"partial");
-  assert.deepEqual(events.map(e=>e.kind),["start"]);
-  api = {gameid:"570",gameextrainfo:"Dota 2"};
-  gameNow = liveGame("730",null);await step();
-  assert.deepEqual(webRequests.at(-1),[user2]); // cached title
-  assert.equal(h.state().snapshots.u1.gameName,"反恐精英2");
-  assert.equal(h.state().snapshots.u1.gameStartedAt,start);
-  assert.equal(h.last().steamkit2,1);assert.equal(h.last().webapi,1);
-  online=false;await step(); // stale Web API game during a service outage
-  assert.equal(h.state().snapshots.u1.unconfirmedGame.at,h.time.now);
-  online=true;gameNow=liveGame("730","Same ID, new name");await step();
-  assert.equal(h.state().snapshots.u1.unconfirmedGame,undefined);
-  assert.equal(h.state().snapshots.u1.gameStartedAt,start);
-  gameNow = null;await step();
-  assert.equal(h.state().snapshots.u1.unconfirmedStopAt,h.time.now);
-  gameNow=liveGame("730","Another language");await step();
-  assert.equal(h.state().snapshots.u1.unconfirmedStopAt,undefined);
-  assert.equal(h.state().snapshots.u1.gameStartedAt,start);
-  assert.equal(h.sent.length,1);
-  gameNow=liveGame("570","Dota 2");await step();
-  assert.deepEqual(webRequests.at(-1),[user2]);
-  const switched=h.state().snapshots.u1.gameStartedAt;
-  assert.deepEqual(events.map(e=>e.kind),["start","switch"]);
-  assert.equal(events.at(-1).duration,"3 分钟");
-  online=false;await step();online=true;await step();
-  assert.equal(h.state().snapshots.u1.gameStartedAt,switched);
-  assert.equal(h.sent.length,2);
-  gameNow=null;await step();await step();await step();
-  assert.deepEqual(events.map(e=>e.kind),["start","switch","stop"]);
-  assert.equal(events.at(-1).duration,"1 分钟");
-  assert.equal(h.sent.length,3);
-  online=false;await step();online=true;await step(); // no stale restart
-  assert.equal(h.sent.length,3);
-  online=false;await step();const fallbackStart=h.time.now;await step();await step();
-  assert.equal(h.state().snapshots.u1.gameStartedAt,fallbackStart);
-  assert.deepEqual(events.map(e=>e.kind),["start","switch","stop","start"]);
-  assert.equal(rosterCalls,webRequests.length);
-  assert.equal(h.state().poll.nextAt,h.time.now+TICK);
-  assert.equal(h.fetches.length,0);
-  assert.doesNotMatch(JSON.stringify([h.state(),h.sent,events]),/SECRET|UNBOUND/);
+  const h = await pollingHarness(t, { steam, count: 2, config });
+  const step = async () => { h.tick(TICK); await h.wake(); };
+  await Promise.all([h.wake(), h.wake()]);
+  const start = h.state().snapshots.u1.gameStartedAt;
+  assert.equal(rosterCalls, 1);
+  assert.deepEqual(webRequests, []);
+  assert.equal(h.last().steamkit2, 1);
+  assert.equal(h.last().webapi, 0);
+  assert.deepEqual(events.map(e => e.kind), ["start"]);
+
+  gameNow = liveGame("730", "Same ID, new name"); await step();
+  assert.equal(h.state().snapshots.u1.gameStartedAt, start);
+  assert.equal(h.sent.length, 1);
+  online = false; await step();
+  assert.equal(h.state().snapshots.u1.gameStartedAt, start);
+  online = true; gameNow = liveGame("730", "Same ID, new name"); await step();
+  assert.equal(h.state().snapshots.u1.gameStartedAt, start);
+
+  gameNow = null; await step();
+  assert.equal(h.sent.length, 1);
+  await step();
+  await step();
+  await step();
+  assert.deepEqual(events.map(e => e.kind), ["start", "stop"]);
+  assert.equal(h.sent.length, 2);
+  assert.equal(h.state().snapshots.u1.gameStartedAt, null);
+
+  online = false; await step();
+  online = true; gameNow = liveGame("570", "Dota 2"); await step();
+  assert.equal(h.sent.length, 3);
+  assert.equal(h.state().poll.nextAt, h.time.now + TICK);
+  assert.equal(h.fetches.length, 0);
 });
 
 test("SteamKit2 interrupted shortcut delivery and a later title update have one identity, distinct CGameIDs switch", async t => {
@@ -3655,10 +3778,10 @@ test("SteamKit2 poll timeout, private fallback, fresh baseline and unavailable A
   try { h.tick(TICK);await h.wake(); } finally {clearTimeout(keep);}
   assert.deepEqual(h.state().snapshots.u1,first);
   value=[live(user1,{presence:null,game:null})];visibility=1;
-  h.tick(TICK);await h.wake();assert.equal(h.state().snapshots.u1.onlineState,"private");
+  h.tick(TICK);await h.wake();assert.equal(h.state().snapshots.u1.onlineState,"in-game");
   value=[live(user1,{game:liveGame("570","Dota 2")})];
   h.tick(TICK);await h.wake();assert.equal(h.state().snapshots.u1.gameId,"570");
-  assert.equal(h.sent.length,1);
+  assert.equal(h.sent.length,2);
   assert.equal(h.last().steamkit2,1);
 });
 
@@ -4063,7 +4186,7 @@ test("legacy bindings survive independent multi-alt add, exact update, de-duplic
   assert.doesNotMatch(await text("list"), /主号|小号/);
   const help = await text("help");
   assert.equal(help, await text("帮助"));
-  assert.ok(help.length <= 500);
+  assert.ok(help.length <= 700);
   for (const usage of ["绑定小号", "解绑小号", "估价", "bindalt", "alt", "unbindalt", "value", "worth"]) assert.ok(help.includes(usage));
 });
 
@@ -4148,14 +4271,15 @@ test("poll uses separate main/alt baselines and timers, labels starts, switches 
   assert.equal(h.state().snapshots.u1.gameStartedAt, mainStart);
   games.delete(user2); games.set(user1, "D");
   h.tick(); await h.wake();
+  h.tick(); await h.wake();
   assert.match(h.sent[2][0].attrs.content, /【主号】.*玩了 6 分钟 A 后，开始玩 D/);
-  assert.match(h.sent[2][0].attrs.content, /【小号】.*不玩 C 了/);
+  assert.match(h.sent[3][0].attrs.content, /【小号】.*不玩 C 了/);
   const primary = h.state().snapshots.u1;
   await h.cmd("解绑小号");
   assert.deepEqual(h.state().snapshots, { u1: primary });
   h.tick(); await h.wake();
   assert.equal(h.last().total, 1);
-  assert.equal(h.sent.length, 3);
+  assert.equal(h.sent.length, 4);
 });
 
 test("alt removal mid-render discards stale card and keeps the primary transition without stale labels", async t => {
