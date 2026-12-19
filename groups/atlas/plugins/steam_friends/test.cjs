@@ -1762,7 +1762,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
   });
   const poll3 = await harness.wake("steam-poll");
   assert.equal(poll3.messages.length, 1);
-  assert.match(poll3.messages[0].text, /💤 群友C（Gamma） 不玩 空洞骑士 了（本次游玩 25 分钟）/);
+  assert.match(poll3.messages[0].text, /💤 群友C（Gamma） 已退出 空洞骑士（本次游玩 25 分钟）/);
 
   // Turn watch OFF -> cancels wake explicitly
   const wakesBeforeOff = harness.wakes.length;
@@ -2494,7 +2494,7 @@ test("long names and games retain all rows and escape text, URLs and activity me
     { ...member, kind: "stop", prevGame: "Last Game", duration: "<10 分钟", onlineState: "offline" },
   ];
   const notify = buildNotifyCardHtml({ events });
-  assert.match(notify, /正在玩[\s\S]+切换为[\s\S]+已退出/);
+  assert.match(notify, /正在玩[\s\S]+开始玩[\s\S]+已退出/);
   assert.match(notify, /&lt;Old &amp; New&gt;/);
   assert.match(notify, /class="elapsed">· 玩了 1 小时 8 分钟/);
   assert.match(notify, /本次游玩 &lt;10 分钟/);
@@ -2518,9 +2518,27 @@ test("desktop activity toasts use avatars only and preserve online/offline state
   assert.equal(html.match(/class="bar"/g).length, 4);
   assert.equal(html.match(/class="alias"/g).length, 1);
   assert.match(html, /甜橙.+Mikan[\s\S]+正在玩.+雪原/);
-  assert.match(html, /switch in-game[\s\S]+切换为.+雪原.+海岸.+玩了 5 分钟/);
+  assert.match(html, /switch in-game[\s\S]+开始玩.+雪原.+结束了.+海岸.+玩了 5 分钟/);
   assert.match(html, /stop online[\s\S]+已退出.+在线.+港口.+本次游玩 1 小时/);
   assert.match(html, /stop offline[\s\S]+已退出.+离线.+草原/);
+});
+
+test("activity copy keeps start, switch and stop compact across names, durations and non-Steam games", () => {
+  const events = [
+    { kind: "start", groupName: "同名玩家", steamName: "同名玩家", gameName: "Steam 游戏" },
+    { kind: "switch", groupName: "群友", steamName: "Steam昵称", gameName: NON_STEAM_GAME_LABEL,
+      isNonSteam: true, prevGame: "旧游戏" },
+    { kind: "stop", groupName: "结束者", steamName: "结束者", prevGame: "旧游戏" },
+  ];
+  const html = buildNotifyCardHtml({ events });
+  assert.match(html, /start in-game[\s\S]+正在玩[\s\S]+Steam 游戏/);
+  assert.match(html, /switch in-game[\s\S]+开始玩[\s\S]+非 Steam 游戏[\s\S]+结束了[\s\S]+旧游戏/);
+  assert.match(html, /stop offline[\s\S]+已退出[\s\S]+旧游戏/);
+  assert.doesNotMatch(html, /切换为|刚退出/);
+  assert.equal(html.match(/class="alias"/g)?.length || 0, 1, "only the different Steam name gets an alias");
+  assert.equal(plugin.formatNotifyEvent(events[0]), "🎮 同名玩家 正在玩 Steam 游戏");
+  assert.equal(plugin.formatNotifyEvent(events[1]), "🎮 群友（Steam昵称） 开始玩 非 Steam 游戏（结束了 旧游戏）");
+  assert.equal(plugin.formatNotifyEvent(events[2]), "💤 结束者 已退出 旧游戏");
 });
 
 test("long CJK toasts keep the 283 by 70 desktop ratio at 4x and replace corrupt avatars", async () => {
@@ -2817,7 +2835,7 @@ test("wake resolves a Wikidata alias for the card and text without changing the 
   } });
   await h.wake();
   assert.equal(seen[0].gameName, "三角符文");
-  assert.match(h.sent[0][0].attrs.content, /开始玩 三角符文/);
+  assert.match(h.sent[0][0].attrs.content, /正在玩 三角符文/);
   assert.equal(h.state().snapshots.u1.gameName, "DELTARUNE");
   assert.equal(h.state().poll.nextAt, h.time.now + INTERVAL);
 });
@@ -2835,21 +2853,21 @@ test("store titles cover a switch and never infer an AppID from legacy or non-St
   assert.equal(changed.events[0].prevAppId, "2835570");
   assert.equal(changed.nextSnapshots.a.gameName, raw.gameName);
   assert.equal(changed.nextSnapshots.a.appId, "4150720");
-  assert.equal(changed.messages[0], "🎮 Demo 玩了 6 分钟 恶魔轮盘 后，开始玩 酒鬼女神的酒诡 了");
+  assert.equal(changed.messages[0], "🎮 Demo 开始玩 酒鬼女神的酒诡（结束了 恶魔轮盘，玩了 6 分钟）");
   const event = displayEvent(changed.events[0], titles);
   const html = buildNotifyCardHtml({ events: [event] });
   assert.match(html, /酒鬼女神的酒诡/);
-  assert.match(html, /刚退出 <bdi>恶魔轮盘<\/bdi>/);
+  assert.match(html, /结束了 <bdi>恶魔轮盘<\/bdi>/);
   assert.match(html, /玩了 6 分钟/);
   assert.doesNotMatch(html, /Buckshot Roulette|Drunken Goddess Reflux/);
-  assert.match(step({ status: "offline" }, changed.nextSnapshots.a).messages[0], /不玩 酒鬼女神的酒诡/);
-  assert.match(step({ status: "online" }, { ...previous, gameImageUrl: null }).messages[0], /不玩 Buckshot Roulette/);
+  assert.match(step({ status: "offline" }, changed.nextSnapshots.a).messages[0], /已退出 酒鬼女神的酒诡/);
+  assert.match(step({ status: "online" }, { ...previous, gameImageUrl: null }).messages[0], /已退出 Buckshot Roulette/);
   assert.equal(displayName(titles, "999", "Buckshot Roulette", false), "Buckshot Roulette");
   assert.equal(displayName(titles, "2835570", "Anything", false), "恶魔轮盘");
   assert.equal(displayName(titles, null, "Buckshot Roulette Demo", false), "Buckshot Roulette Demo");
-  assert.match(step({ ...raw, isNonSteam: true }, previous).messages[0], /恶魔轮盘 后，开始玩 Drunken Goddess Reflux/);
-  assert.match(step(raw, { ...previous, isNonSteam: true }).messages[0], /Buckshot Roulette 后，开始玩 酒鬼女神的酒诡/);
-  assert.match(step({ status: "online" }, { ...previous, isNonSteam: true }).messages[0], /不玩 Buckshot Roulette/);
+  assert.match(step({ ...raw, isNonSteam: true }, previous).messages[0], /开始玩 Drunken Goddess Reflux（结束了 恶魔轮盘，玩了 6 分钟）/);
+  assert.match(step(raw, { ...previous, isNonSteam: true }).messages[0], /开始玩 酒鬼女神的酒诡（结束了 Buckshot Roulette，玩了 6 分钟）/);
+  assert.match(step({ status: "online" }, { ...previous, isNonSteam: true }).messages[0], /已退出 Buckshot Roulette/);
 });
 
 test("localized lookup checks IDs, prioritizes Steam, caches hits and misses and limits combined concurrency", async () => {
@@ -2962,7 +2980,7 @@ test("wake text localizes start/switch/stop without changing raw snapshots, sche
   } });
   await h.wake();
   const startAt = h.time.now;
-  assert.match(h.sent[0][0].attrs.content, /开始玩 黑神话：悟空/);
+  assert.match(h.sent[0][0].attrs.content, /正在玩 黑神话：悟空/);
   assert.equal(h.state().snapshots.u1.gameName, profile.gameName);
   assert.equal(h.state().snapshots.u1.appId, "2358720");
   profile = { status: "in-game", gameName: "Black Myth: Wukong" };
@@ -2972,7 +2990,7 @@ test("wake text localizes start/switch/stop without changing raw snapshots, sche
   assert.equal(h.state().snapshots.u1.appId, "2358720");
   profile = { status: "in-game", appId: 1245620, gameName: "Elden Ring" };
   h.tick(); await h.wake();
-  assert.match(h.sent[1][0].attrs.content, /玩了 6 分钟 黑神话：悟空 后，开始玩 艾尔登法环/);
+  assert.match(h.sent[1][0].attrs.content, /开始玩 艾尔登法环（结束了 黑神话：悟空，玩了 6 分钟）/);
   assert.equal(seen[1].prevGame, "黑神话：悟空");
   assert.equal(seen[1].gameName, "艾尔登法环");
   assert.equal(h.state().snapshots.u1.gameName, "Elden Ring");
@@ -2980,7 +2998,7 @@ test("wake text localizes start/switch/stop without changing raw snapshots, sche
   h.tick(); await h.wake();
   h.tick(); await h.wake();
   assert.equal(seen[2].prevGame, "艾尔登法环");
-  assert.match(h.sent[2][0].attrs.content, /不玩 艾尔登法环 了（本次游玩 3 分钟）/);
+  assert.match(h.sent[2][0].attrs.content, /已退出 艾尔登法环（本次游玩 3 分钟）/);
   assert.equal(requests.length, 2);
   assert.equal(h.state().snapshots.u1.appId, null);
   assert.equal(h.state().poll.nextAt, h.time.now + INTERVAL);
@@ -3003,7 +3021,7 @@ test("slow title service cannot postpone the next wake or taint the next transit
   assert.equal(h.sent.length, 1);
   profile = { status: "in-game", gameName: "Buckshot Roulette", appId: 2835570 };
   h.tick(); await h.wake();
-  assert.match(h.sent[1][0].attrs.content, /玩了 6 分钟 Counter-Strike 2 后，开始玩 恶魔轮盘/);
+  assert.match(h.sent[1][0].attrs.content, /开始玩 恶魔轮盘（结束了 Counter-Strike 2，玩了 6 分钟）/);
 });
 
 test("store art uses the matching Simplified Chinese capsule, then smaller capsule or header, never a foreign URL", async () => {
@@ -3507,7 +3525,7 @@ test("poll debounce ignores SteamKit2 outages, restores the same game without du
   assert.equal(h.sent.length, 1);
   h.tick(2 * TICK); await h.wake();
   assert.equal(h.sent.length, 2);
-  assert.match(h.sent[1][0].attrs.content, /不玩 酒鬼女神的酒诡 了/);
+  assert.match(h.sent[1][0].attrs.content, /已退出 酒鬼女神的酒诡/);
   assert.equal(h.state().snapshots.u1.gameStartedAt, null);
   assert.equal(webRequests.length, 0);
 });
@@ -3624,7 +3642,7 @@ test("SteamKit2 names require the same complete CGameID, including 64-bit shortc
   assert.doesNotMatch(JSON.stringify([...values]), /Wrong ID|Hidden|No ID/);
 });
 
-test("SteamKit2 syncing, errors, stalls, duplicates, partial rows and absent injection fall back, cancellation is bounded", async () => {
+test("SteamKit2 syncing, errors, stalls, duplicates, partial rows and absent injection preserve state, cancellation is bounded", async () => {
   const ctx = {}, requests = [];
   const read = createPresenceReader(ctx,createSummaryReader({fetchSummaries: async url => {
     requests.push(batchIds(url));return summariesResponse([player(user1,{communityvisibilitystate:1,...game})]);
@@ -3982,7 +4000,7 @@ test("wake adds Rich Presence only to start and switch, never stores it or repea
   } });
   await h.wake();
   const started = h.state().snapshots.u1.gameStartedAt;
-  assert.match(h.sent[0][0].attrs.content, /开始玩 ECHO 了 · 正在播放 · Sea <A> · 2 人/);
+  assert.match(h.sent[0][0].attrs.content, /正在玩 ECHO · 正在播放 · Sea <A> · 2 人/);
   assert.match(buildNotifyCardHtml(cards[0]), /ECHO.*正在播放 · Sea &lt;A&gt; · 2 人/);
   richPresence = { status: "正在准备" };
   h.tick(TICK); await h.wake();
@@ -3990,7 +4008,7 @@ test("wake adds Rich Presence only to start and switch, never stores it or repea
   assert.equal(h.state().snapshots.u1.gameStartedAt, started);
   active = liveGame("730","Counter-Strike 2");
   h.tick(TICK); await h.wake();
-  assert.match(h.sent[1][0].attrs.content, /ECHO 后，开始玩 反恐精英2 了 · 正在准备/);
+  assert.match(h.sent[1][0].attrs.content, /开始玩 反恐精英2（结束了 ECHO，玩了 \d+ 分钟） · 正在准备/);
   assert.match(buildNotifyCardHtml(cards[1]), /正在准备/);
   active = null;
   h.tick(TICK); await h.wake(); h.tick(TICK); await h.wake();
@@ -4266,14 +4284,14 @@ test("poll uses separate main/alt baselines and timers, labels starts, switches 
   fail = true;
   h.tick(); await h.cmd(`bindalt ${user2} 更新备注`);
   games.set(user2, "C"); await h.wake();
-  assert.match(h.sent[1][0].attrs.content, /【小号】.*玩了 3 分钟 B 后，开始玩 C/);
+  assert.match(h.sent[1][0].attrs.content, /【小号】.*开始玩 C（结束了 B，玩了 3 分钟）/);
   assert.doesNotMatch(h.sent[1][0].attrs.content, /主号/);
   assert.equal(h.state().snapshots.u1.gameStartedAt, mainStart);
   games.delete(user2); games.set(user1, "D");
   h.tick(); await h.wake();
   h.tick(); await h.wake();
-  assert.match(h.sent[2][0].attrs.content, /【主号】.*玩了 6 分钟 A 后，开始玩 D/);
-  assert.match(h.sent[3][0].attrs.content, /【小号】.*不玩 C 了/);
+  assert.match(h.sent[2][0].attrs.content, /【主号】.*开始玩 D（结束了 A，玩了 6 分钟）/);
+  assert.match(h.sent[3][0].attrs.content, /【小号】.*已退出 C/);
   const primary = h.state().snapshots.u1;
   await h.cmd("解绑小号");
   assert.deepEqual(h.state().snapshots, { u1: primary });
