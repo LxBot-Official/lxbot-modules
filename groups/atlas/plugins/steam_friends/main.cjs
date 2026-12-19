@@ -379,12 +379,19 @@ function formatStatusList(items) {
 }
 
 function formatNotifyEvent(event) {
-  const { groupName, steamName, kind, gameName, prevGame, duration } = event;
+  const { groupName, steamName, kind, duration } = event;
   const label = formatDisplayLabel({ displayName: groupName }, steamName);
+  const title = (event.gameName || (event.isNonSteam ? NON_STEAM_GAME_LABEL : UNKNOWN_GAME_LABEL)).trim();
+  const previous = (event.prevGame || "游戏").trim();
   const detail = event.richText ? ` · ${event.richText}` : "";
-  if (kind === "start") return `🎮 ${label} 开始玩 ${gameName} 了${detail}`;
-  if (kind === "switch") return `🎮 ${label} 玩了 ${duration} ${prevGame} 后，开始玩 ${gameName} 了${detail}`;
-  return `💤 ${label} 不玩 ${prevGame} 了（本次游玩 ${duration}）`;
+  if (kind === "start") return `🎮 ${label} 正在玩 ${title}${detail}`;
+  if (kind === "switch") {
+    const history = event.prevGame
+      ? `结束了 ${previous}${duration ? `，玩了 ${duration}` : ""}`
+      : duration ? `上局玩了 ${duration}` : "";
+    return `🎮 ${label} 开始玩 ${title}${history ? `（${history}）` : ""}${detail}`;
+  }
+  return `💤 ${label} 已退出 ${previous}${duration ? `（本次游玩 ${duration}）` : ""}`;
 }
 
 function gameAppId(game) {
@@ -1462,6 +1469,7 @@ module.exports = {
   HELP_TEXT,
   formatDuration,
   formatDisplayLabel,
+  formatNotifyEvent,
   sortStatusEntries,
   formatStatusList,
   computePollTransitions,

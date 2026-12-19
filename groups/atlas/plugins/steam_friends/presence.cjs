@@ -21,8 +21,8 @@ function friendProfile(row) {
     gameName: null, appId: null, isNonSteam: false, gameImageUrl: null,
   };
   // Offline/invisible overrides stale game data. With a known presence the
-  // service explicitly emits game:null on exit. An empty roster entry has
-  // both fields null while Steam is synchronizing and needs a Web API read.
+  // service explicitly emits game:null on exit. An incomplete row is not an
+  // authoritative observation and is discarded by the caller.
   if (offline || (state > 0 && row.game === null)) return profile;
   const game = row.game;
   if (!game || typeof game !== "object" || Array.isArray(game)) return null;

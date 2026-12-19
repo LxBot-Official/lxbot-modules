@@ -165,7 +165,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "ca5350e291913ca158ff0d6b72552025ee412b36c86761f52698fa4f1545c755",
+      "version": "7ae341c4dd2bfd5ab0a5976e2215de9833649c9d007af0ce1ab4a7ec5fffeccc",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -179,8 +179,8 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "a9cfa4717357031d14966bf1945811bfd95af7ff9fbd8f0968249ac439962ce0",
-        "version": "ca5350e291913ca158ff0d6b72552025ee412b36c86761f52698fa4f1545c755"
+        "revision": "aaf53be98a1d0313be1c32f45847a656e810f98b2a84c1dee4c4b8e2adfb4c39",
+        "version": "7ae341c4dd2bfd5ab0a5976e2215de9833649c9d007af0ce1ab4a7ec5fffeccc"
       },
       "files": {
         "README.md": "e21c7d2f31b5c997b6693eccd9f435ceffcdc32e",
@@ -213,17 +213,17 @@
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
         "itad.cjs": "f2f95a29a3c39dfeb23a37a705a80b36a82919e8",
         "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
-        "main.cjs": "e82adbb63b7e770d2cae7bbf254a2bf54ab88325",
+        "main.cjs": "5fb380acaad3f5ec28ba4b31c6f9281f9c5b6656",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
         "plugin.json": "8241d6b3100c54cdb42a206a44dd0b861c475410",
         "poll.cjs": "735a0520a6cd18570e3b20c0798990dffa7e5ac1",
-        "presence.cjs": "b9b1aa62f61ac78d3ffc563710d51c6134cdf485",
-        "render_card.cjs": "0a8901e5b374c6df2e226f50fe177d40de08bbe5",
+        "presence.cjs": "783c64a867f053c40bff6d5edca76dd30848ddea",
+        "render_card.cjs": "ed87f1035ef6bc99133aa84d60d8a28a9df5c7f7",
         "rich_presence.cjs": "0f35ddb56836ff1cdbd0b99cccd4dc5d40154041",
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "b58664ef5bc876da497b04b493a98c9a129b6a83"
+        "test.cjs": "88df45798f398e3178a59b8a07201ce645c02c7b"
       }
     },
     "groups/atlas/plugins/twitter_media_card": {

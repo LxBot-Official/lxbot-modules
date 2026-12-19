@@ -457,16 +457,17 @@ function eventCard(item) {
   const stopped = item.kind === 'stop';
   const switched = item.kind === 'switch';
   const kind = stopped ? 'stop' : switched ? 'switch' : 'start';
-  const label = stopped ? '已退出' : switched ? '切换为' : '正在玩';
+  // Keep the action line short and let the game title carry the main emphasis.
+  // A switch uses the same two-line action/title structure as a start.
+  const label = stopped ? '已退出' : switched ? '开始玩' : '正在玩';
   const presence = stopped ? (item.onlineState === 'online' ? 'online' : 'offline') : 'in-game';
   const after = stopped && ['online', 'offline'].includes(item.onlineState)
     ? `<span class="after">· ${STATES.get(presence)}</span>` : '';
   // Keep duration outside the truncated previous title, including for very long names.
   const prev = switched && item.prevGame
-    ? `<span class="clip">刚退出 <bdi>${escapeHtml(item.prevGame)}</bdi></span>` : "";
-  const durationLabel = prev ? "· 玩了" : stopped ? "本次游玩" : "上局玩了";
+    ? `<span class="clip">结束了 <bdi>${escapeHtml(item.prevGame)}</bdi></span>` : "";
   const elapsed = item.duration && (stopped || switched)
-    ? `<span class="elapsed">${durationLabel} ${escapeHtml(item.duration)}</span>` : "";
+    ? `<span class="elapsed">· ${stopped ? '本次游玩' : prev ? '玩了' : '上局玩了'} ${escapeHtml(item.duration)}</span>` : "";
   const meta = prev || elapsed ? `<div class="meta">${prev}${elapsed}</div>` : '';
   const { primary, secondary } = splitNameParts(item.groupName, item.steamName);
   const alias = secondary ? `<span class="alias"><bdi class="clip">${escapeHtml(secondary)}</bdi></span>` : '';
