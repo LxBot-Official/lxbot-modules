@@ -161,6 +161,44 @@ test('R-18 and R-18G render explicit masked cards without downloading preview im
   }
 });
 
+test('login-only works and null anonymous URLs are rendered as restricted cards', async t => {
+  const { cacheDir, outDir } = temporaryDirs(t);
+  let imageRequests = 0;
+  const result = await pixiv.generateCard(
+    { url: 'https://pixiv.net/artworks/66778899' },
+    {
+      cacheDir,
+      outDir,
+      requestJson: async () => publicFixture({
+        id: '66778899',
+        title: '需要登录的作品',
+        xRestrict: 0,
+        urls: null,
+        userName: '受限作者'
+      }),
+      requestBuffer: async () => {
+        imageRequests += 1;
+        return PNG_1X1;
+      }
+    }
+  );
+  assert.equal(result.card.restricted, true);
+  assert.equal(result.card.restriction, '受限');
+  assert.equal(imageRequests, 0);
+
+  const forbidden = async () => {
+    const error = new Error('login required');
+    error.statusCode = 403;
+    throw error;
+  };
+  const forbiddenResult = await pixiv.generateCard(
+    { url: 'https://pixiv.net/artworks/77889900' },
+    { cacheDir, outDir, requestJson: forbidden }
+  );
+  assert.equal(forbiddenResult.card.restricted, true);
+  assert.equal(forbiddenResult.card.restriction, '受限');
+});
+
 test('Pixiv 404 and network failures remain observable to callers', async t => {
   const { cacheDir, outDir } = temporaryDirs(t);
   const notFound = async () => {
