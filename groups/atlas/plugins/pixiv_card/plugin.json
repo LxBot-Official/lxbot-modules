@@ -1,0 +1,6 @@
+{
+  "name": "pixiv_card",
+  "description": "Pixiv 作品链接解析卡片",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}
