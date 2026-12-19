@@ -501,10 +501,10 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
       sameGame = normalizeGameIdentityName(prevGame) === normalizeGameIdentityName(currGame) &&
         Boolean(prev.isNonSteam) === isNonSteam;
     }
-    // A legacy snapshot may only contain a title while the first API sample
-    // supplies an AppID. Preserve that session when both titles agree.
-    if (!sameGame && migration && prevGame && currGame &&
-        (normalizeGameIdentityName(prevGame) === normalizeGameIdentityName(currGame) || !prevAppId)) sameGame = true;
+    // The first Web API sample after a legacy snapshot is a source migration.
+    // Keep the existing session silently because legacy snapshots may lack an
+    // AppID or use a different localized title.
+    if (migration && prevGame && currGame) sameGame = true;
     if (sameGame && profile.unnamed && prevGame && prevGame.toLowerCase() !== `appid ${appId}` && ((appId && prevAppId === appId) ||
         (source.gameId && prev.gameId === source.gameId))) currGame = prevGame;
 
