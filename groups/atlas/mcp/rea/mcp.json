@@ -1,0 +1,12 @@
+{
+  "description": "REA (Reverse Engineer Anything) 本地静态逆向分析 MCP Server：支持 .NET/PE/CLI 元数据与成员检查、JavaScript/Electron 静态重构与 ASAR 解析、PE/ELF/WASM/SQLite/压缩包与通用产物静态检查（本会话使用 hot-cold 按需加载目录，通过 discover_tools 发现并启用具体工具）。",
+  "command": "node",
+  "args": [
+    "/workspace/.tools/rea/node_modules/rea-agents/scripts/rea.mjs",
+    "mcp"
+  ],
+  "env": {
+    "HOME": "${MCP_STATE}",
+    "REA_MCP_TOOL_CATALOG_PROFILE": "hot-cold"
+  }
+}

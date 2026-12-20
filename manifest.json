@@ -13,6 +13,17 @@
         "server.mjs": "41fd8071085e2bfd16cee3fba6945ce5a811345a"
       }
     },
+    "groups/atlas/mcp/rea": {
+      "version": "6c0d2a0b5c19a04c4275ac0664893e2405469dfaea6cf046852f1e9e0818d1b8",
+      "files": {
+        "mcp.json": "64c0e54fea0e53cb6b811543897d4ed4b5513cec"
+      },
+      "release": {
+        "source": "home",
+        "revision": "e15457ffa8c534ebb8b958d24aac6e0050b7b246f16118c28f46166aeaca6dcc",
+        "version": "6c0d2a0b5c19a04c4275ac0664893e2405469dfaea6cf046852f1e9e0818d1b8"
+      }
+    },
     "groups/atlas/plugins/currency": {
       "version": "9b8e4cc0fc2be693021c84e3d6a90bb8937ef59dfd3043442909a79d9458cede",
       "dependencies": [
@@ -277,6 +288,17 @@
         "plugin.json": "65ef44fd9d066ecb1a2aa0b1fc51d06043f2789f",
         "store.mjs": "06b4847ffd7b456d5d688ca44fdfc4debdc3699e",
         "test.mjs": "8d7c011dedd7e26bdf2fb8a8fb372f3f9d4d42e4"
+      }
+    },
+    "groups/atlas/skills/rea": {
+      "version": "18ad1e67d6fff5007a59f9fc2a56775f2fd34caf7485eff8dcccc9c202520992",
+      "files": {
+        "SKILL.md": "43faf0e094ccd648df9e883b474dec4bf030faf3"
+      },
+      "release": {
+        "source": "home",
+        "revision": "c2c8678a708c65e8bc376be2f1e33621beb3192806d3aa91868e506523d9f840",
+        "version": "18ad1e67d6fff5007a59f9fc2a56775f2fd34caf7485eff8dcccc9c202520992"
       }
     },
     "mcp/browser": {
