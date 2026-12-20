@@ -454,7 +454,7 @@
       }
     },
     "plugins/twitter_card": {
-      "version": "b43a05c30419dcb0fe9107bc0414234b5d3851135d7d915d4a1e98ea18a12701",
+      "version": "a793cf7d70ae8c332a638559ff66edcfb957721ddcbe5190cc6ccf8c2acd0dad",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -465,17 +465,17 @@
       ],
       "release": {
         "source": "home",
-        "revision": "b97ed6e5513eb343407b4d6ef3c37456aece9e1d712a5833b9e5127751b0b0e3",
-        "version": "b43a05c30419dcb0fe9107bc0414234b5d3851135d7d915d4a1e98ea18a12701",
+        "revision": "bea48591da3b18898dc431a7adb6383ddb868012bd4fcd4e5890e01d815eaaa7",
+        "version": "a793cf7d70ae8c332a638559ff66edcfb957721ddcbe5190cc6ccf8c2acd0dad",
         "separate": [
           "test.cjs"
         ]
       },
       "files": {
-        "main.cjs": "d9ae6d0d68a24511ac562fa83d1ab645c4e72637",
+        "main.cjs": "a68ea0fcefac58458922ae4d208bf9e95aaa2903",
         "plugin.json": "471d7f650ac808ca00e913dd1805584dd015e4c4",
-        "render_card.js": "044d066c326e1392034a12c18c70c73aec9b3103",
-        "test.cjs": "03b2de957b3d7afc6ce70582a0013210a299c2d2"
+        "render_card.js": "a84114703dd2d277604829eb84e66ba7af6a38dd",
+        "test.cjs": "fc008c6fd1affa61a4af53c23decaa4e55e8012a"
       }
     },
     "sandbox": {

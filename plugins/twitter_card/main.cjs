@@ -629,7 +629,8 @@ async function generateCard(input, {
   outDir = '/workspace/out',
   translateTimeoutMs = 4000,
   parentFetchTimeoutMs = 8000,
-  authorTimeoutMs = 6000
+  authorTimeoutMs = 6000,
+  now
 } = {}) {
   if (!input || (typeof input.url !== 'string' && typeof input.text !== 'string')) {
     throw new Error('Plugin input requires url or text');
@@ -697,7 +698,7 @@ async function generateCard(input, {
   }
 
   await authorImages;
-  const render = () => renderCard({ ...payload, mediaItems: downloadedMedia });
+  const render = () => renderCard({ ...payload, mediaItems: downloadedMedia, ...(now !== undefined ? { now } : {}) });
   const { png, reports } = await render().catch(err => {
     if (!payload.replyToId || !payload.quote) throw err;
     // A malformed fetched parent must not prevent xeet from rendering the reply.
