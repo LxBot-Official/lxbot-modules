@@ -19,7 +19,7 @@ const {
   parseTranslationPayload,
   translateTweetText
 } = twitterPlugin;
-const { renderCard, getTranslationLabel } = require('./render_card');
+const { renderCard, toPost, renderPanels, getTranslationLabel } = require('./render_card');
 const desktop = { surface: 'web-detail', width: 600, dpr: 2, theme: 'light', expanded: true };
 
 async function nativeRenderer(post) {
@@ -599,8 +599,10 @@ test('repost context and translated short quote match the upstream inline-quote 
     text: 'outer-original-only', lang: 'en', translation: '外层译文', reposted_by: { name: 'Reposter' },
     replying_to_status: '12003004', quote
   };
+  const now = '2026-12-20T00:00:00Z';
   const result = await generateCard({ text: url }, {
     cacheDir,
+    now,
     requestJson: async endpoint => { requests.push(endpoint); return { code: 200, tweet: source }; },
     requestBuffer: async endpoint => { requests.push(endpoint); return avatar; }
   });
@@ -612,8 +614,8 @@ test('repost context and translated short quote match the upstream inline-quote 
   assert.equal(result.reports.length, 1);
   assert.equal(result.reports[0].attachment.shown, 'quote');
   await assertNativePng(fs.readFileSync(result.path), {
-    text: 'Reposter 已转推\n\n外层译文', author: { name: 'Observer', handle: 'observer', verified: 'blue' },
-    quote: { text: '内嵌引用译文', author: { name: 'Archive', handle: 'archive', avatar: avatar.toString('base64') }, createdAt: '2026-11-05T22:47:00Z' }
+    text: 'Reposter 已转推\n\n外层译文', author: { name: 'Observer', handle: 'observer', verified: 'blue' }, now,
+    quote: { text: '内嵌引用译文', author: { name: 'Archive', handle: 'archive', avatar: avatar.toString('base64') }, createdAt: '2026-11-05T22:47:00Z', now }
   });
   for (const unavailable of [{ possibly_sensitive: true }, { raw_tweet: { possibly_sensitive: true } }, { type: 'tombstone' }]) {
     const payload = normalizeTweetPayload({ tweet: { ...source, quote: { ...quote, ...unavailable } } }, 'observer', source.id);
@@ -636,8 +638,10 @@ test('a pure reply embeds only its direct parent and renders the clean reply and
   const parentText = 'Full text from the archive.';
   const translatedParent = '档案中的完整记录。';
   const requests = [];
+  const now = '2026-12-20T00:00:00Z';
   const result = await generateCard({ url: `https://x.com/reader/status/${id}` }, {
     cacheDir,
+    now,
     requestBuffer: async url => { requests.push(url); return parentAvatar; },
     requestJson: async url => {
       requests.push(url);
@@ -669,8 +673,8 @@ test('a pure reply embeds only its direct parent and renders the clean reply and
   assert.equal(result.reports[0].text.visible, translatedReply);
   assert.equal(result.reports[0].attachment.shown, 'quote');
   await assertNativePng(fs.readFileSync(result.path), {
-    text: translatedReply, author: { name: 'Reader', handle: 'reader' },
-    quote: { text: translatedParent, author: { name: 'Archive', handle: 'archive', avatar: parentAvatar.toString('base64') }, counts: { likes: 23 }, createdAt: '2026-11-05T22:47:00Z' }
+    text: translatedReply, author: { name: 'Reader', handle: 'reader' }, now,
+    quote: { text: translatedParent, author: { name: 'Archive', handle: 'archive', avatar: parentAvatar.toString('base64') }, counts: { likes: 23 }, createdAt: '2026-11-05T22:47:00Z', now }
   });
 });
 
@@ -1255,4 +1259,153 @@ test('untrusted and oversized media degrade to the card without extra attachment
   assert.equal(result.consumed, true);
   assert.deepEqual(result.messages[0].elements.map(element => element.type), ['image']);
   assert.deepEqual(requested, ['https://pbs.twimg.com/media/oversized.jpg']);
+});
+
+test('render_card passes valid ISO 8601 now to outer, quoted, and split posts so quoted timestamps do not fall back to Now', async t => {
+  // 1. toPost sets explicit now (string or Date) on both outer post and quote, and respects quote.now override
+  const fixedNow = '2026-04-01T12:00:00Z';
+  const explicit = await toPost({
+    authorName: 'Outer',
+    authorHandle: '@outer',
+    text: 'Outer body',
+    pubDate: '2026-04-01 11:30',
+    now: fixedNow,
+    quote: {
+      authorName: 'Inner',
+      authorHandle: '@inner',
+      text: 'Quoted body',
+      pubDate: '2026-04-01 10:00'
+    }
+  });
+  assert.equal(explicit.now, fixedNow);
+  assert.equal(explicit.quote.now, fixedNow);
+
+  const dateNow = new Date('2026-05-02T08:15:00Z');
+  const fromDate = await toPost({
+    text: 'Outer',
+    now: dateNow,
+    quote: { text: 'Inner', now: '2026-05-02T09:00:00Z' }
+  });
+  assert.equal(fromDate.now, '2026-05-02T08:15:00.000Z');
+  assert.equal(fromDate.quote.now, '2026-05-02T09:00:00Z');
+
+  // 2. toPost defaults to current ISO 8601 clock when now is omitted or blank
+  const before = Date.now();
+  const defaulted = await toPost({
+    text: 'Outer',
+    now: '   ',
+    quote: { text: 'Inner', pubDate: '2024-01-15 10:30' }
+  });
+  const after = Date.now();
+  assert.equal(defaulted.now, defaulted.quote.now);
+  assert.match(defaulted.now, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  const parsedDefault = Date.parse(defaulted.now);
+  assert.ok(parsedDefault >= before - 5 && parsedDefault <= after + 5);
+
+  // 3. renderPanels preserves now on every split panel
+  const seenPosts = [];
+  const fakeXeet = {
+    render(post) {
+      if (post.text.length > 20) {
+        const err = new Error('budget');
+        err.code = 'work_budget_exceeded';
+        throw err;
+      }
+      seenPosts.push(post);
+      return { png: Buffer.from('ok'), report: {} };
+    }
+  };
+  const splitPanels = renderPanels(fakeXeet, {
+    text: 'First paragraph here.\nSecond paragraph here.',
+    author: { name: 'Observer', handle: 'observer' },
+    createdAt: '2026-04-01T11:30:00Z',
+    now: fixedNow,
+    quote: { text: 'Quoted', author: { name: 'Inner', handle: 'inner' }, createdAt: '2026-04-01T10:00:00Z', now: fixedNow }
+  });
+  assert.ok(splitPanels.length >= 2);
+  assert.ok(seenPosts.every(p => p.now === fixedNow));
+  assert.equal(seenPosts.at(-1).quote.now, fixedNow);
+
+  // 4. Rendered quote PNG with explicit now matches xeet with now and strictly differs from the no-now ("Now") render
+  const renderedFixed = await renderCard({
+    authorName: 'Outer',
+    authorHandle: 'outer',
+    text: 'Outer body',
+    pubDate: '2026-04-01 11:30',
+    now: fixedNow,
+    quote: {
+      authorName: 'Inner',
+      authorHandle: 'inner',
+      text: 'Quoted body',
+      pubDate: '2026-04-01 10:00'
+    }
+  });
+  const nativeWithoutNow = {
+    text: 'Outer body',
+    author: { name: 'Outer', handle: 'outer' },
+    createdAt: '2026-04-01T11:30:00Z',
+    quote: { text: 'Quoted body', author: { name: 'Inner', handle: 'inner' }, createdAt: '2026-04-01T10:00:00Z' }
+  };
+  const nativeWithNow = {
+    ...nativeWithoutNow,
+    now: fixedNow,
+    quote: { ...nativeWithoutNow.quote, now: fixedNow }
+  };
+  await assertNativePng(Buffer.from(renderedFixed.png), nativeWithNow);
+  const xeet = await nativeRenderer(nativeWithoutNow);
+  const fallbackNowPng = xeet.render(nativeWithoutNow, desktop).png;
+  assert.notEqual(
+    Buffer.compare(Buffer.from(renderedFixed.png), Buffer.from(fallbackNowPng)),
+    0,
+    'rendered quote timestamp must not fall back to Now'
+  );
+
+  // 5. Default clock path (omitting now) through generateCard renders a historical quote timestamp instead of Now
+  const cacheDir = temporaryCache(t);
+  const outDir = temporaryCache(t);
+  const result = await generateCard(
+    { url: 'https://x.com/outer/status/3000000000000000099' },
+    {
+      cacheDir,
+      outDir,
+      requestJson: async url => {
+        if (requestLabel(url) === 'embed/3000000000000000099') return {};
+        return {
+          code: 200,
+          tweet: {
+            id: '3000000000000000099',
+            text: '引用旧推文测试',
+            lang: 'zh',
+            created_timestamp: 1736937000,
+            author: { name: 'Outer', screen_name: 'outer' },
+            quote: {
+              id: '3000000000000000098',
+              text: '历史推文内容',
+              lang: 'zh',
+              created_timestamp: 1705314600,
+              author: { name: 'Archive', screen_name: 'archive' }
+            }
+          }
+        };
+      }
+    }
+  );
+  const actualBytes = fs.readFileSync(result.path);
+  const historicalNoNow = {
+    text: '引用旧推文测试',
+    author: { name: 'Outer', handle: 'outer' },
+    createdAt: '2025-01-15T10:30:00Z',
+    quote: { text: '历史推文内容', author: { name: 'Archive', handle: 'archive' }, createdAt: '2024-01-15T10:30:00Z' }
+  };
+  const xeetHist = await nativeRenderer(historicalNoNow);
+  assert.notEqual(
+    Buffer.compare(actualBytes, Buffer.from(xeetHist.render(historicalNoNow, desktop).png)),
+    0,
+    'default generateCard() clock must populate now so historical quote does not render as Now'
+  );
+  await assertNativePng(actualBytes, {
+    ...historicalNoNow,
+    now: new Date().toISOString(),
+    quote: { ...historicalNoNow.quote, now: new Date().toISOString() }
+  });
 });
