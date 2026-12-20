@@ -797,7 +797,8 @@ async function generateCard(input, {
   translateTimeoutMs = 4000,
   parentFetchTimeoutMs = 8000,
   authorTimeoutMs = 6000,
-  mediaTimeoutMs = MEDIA_TIMEOUT_MS
+  mediaTimeoutMs = MEDIA_TIMEOUT_MS,
+  now
 } = {}) {
   if (!input || (typeof input.url !== 'string' && typeof input.text !== 'string')) {
     throw new Error('Plugin input requires url or text');
@@ -844,7 +845,7 @@ async function generateCard(input, {
   });
 
   await authorImages;
-  const render = () => renderCard({ ...payload, mediaItems: downloadedMedia });
+  const render = () => renderCard({ ...payload, mediaItems: downloadedMedia, ...(now !== undefined ? { now } : {}) });
   let rendered;
   try {
     rendered = await render();

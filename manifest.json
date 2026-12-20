@@ -15,13 +15,13 @@
     },
     "groups/atlas/mcp/rea": {
       "version": "6c0d2a0b5c19a04c4275ac0664893e2405469dfaea6cf046852f1e9e0818d1b8",
-      "files": {
-        "mcp.json": "64c0e54fea0e53cb6b811543897d4ed4b5513cec"
-      },
       "release": {
         "source": "home",
         "revision": "e15457ffa8c534ebb8b958d24aac6e0050b7b246f16118c28f46166aeaca6dcc",
         "version": "6c0d2a0b5c19a04c4275ac0664893e2405469dfaea6cf046852f1e9e0818d1b8"
+      },
+      "files": {
+        "mcp.json": "64c0e54fea0e53cb6b811543897d4ed4b5513cec"
       }
     },
     "groups/atlas/plugins/currency": {
@@ -256,20 +256,20 @@
       }
     },
     "groups/atlas/plugins/twitter_media_card": {
-      "version": "86aaa02b81ca9c6b34e5663200bb7aaeb032f1d53a525e03100d6f49a0e14a23",
+      "version": "a22638cdab14ecbda23af28e25717444c3c5e2bc3a3f8e84e8d58d0adb7f902b",
       "release": {
         "source": "standalone",
-        "revision": "ee16e3e60f662de066143767211698dfc8ea7c6a528f050032b9b21e692066f1",
-        "version": "86aaa02b81ca9c6b34e5663200bb7aaeb032f1d53a525e03100d6f49a0e14a23",
+        "revision": "70a454ed1f077a18b5713da92d49b24148330dd563bb607459055b5a70c90f58",
+        "version": "a22638cdab14ecbda23af28e25717444c3c5e2bc3a3f8e84e8d58d0adb7f902b",
         "separate": [
           "test.cjs"
         ]
       },
       "files": {
-        "main.cjs": "6fd3243c351bd013286c2029961ac7a4342a6378",
+        "main.cjs": "d5f7acc63768d174f28ec19ce6511628eb6a84bd",
         "plugin.json": "fdb5b1a6bdd73e1968b8519f4f156db694527e71",
-        "render_card.js": "044d066c326e1392034a12c18c70c73aec9b3103",
-        "test.cjs": "75d326d957ccf73e873c82cbe193f996c18fe421"
+        "render_card.js": "a84114703dd2d277604829eb84e66ba7af6a38dd",
+        "test.cjs": "2ba7b0ec907413c76b76f7513b7955e6b9d6274f"
       }
     },
     "groups/atlas/plugins/what_to_eat": {
@@ -292,13 +292,13 @@
     },
     "groups/atlas/skills/rea": {
       "version": "18ad1e67d6fff5007a59f9fc2a56775f2fd34caf7485eff8dcccc9c202520992",
-      "files": {
-        "SKILL.md": "43faf0e094ccd648df9e883b474dec4bf030faf3"
-      },
       "release": {
         "source": "home",
         "revision": "c2c8678a708c65e8bc376be2f1e33621beb3192806d3aa91868e506523d9f840",
         "version": "18ad1e67d6fff5007a59f9fc2a56775f2fd34caf7485eff8dcccc9c202520992"
+      },
+      "files": {
+        "SKILL.md": "43faf0e094ccd648df9e883b474dec4bf030faf3"
       }
     },
     "mcp/browser": {
