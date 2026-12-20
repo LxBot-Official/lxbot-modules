@@ -18,7 +18,16 @@ function getTranslationLabel(lang) {
   return `翻译自${name || '外语'}`;
 }
 
-async function postDetails(data) {
+function resolveNow(value, fallback) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return value.toISOString();
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (trimmed && !Number.isNaN(Date.parse(trimmed))) return trimmed;
+  }
+  return fallback ?? new Date().toISOString();
+}
+
+async function postDetails(data, defaultNow) {
   const original = String(data.text || '').trim();
   const body = translationText(data.translation) || translationText(data.translatedText) || original;
   const context = data.repostedBy ? `${data.repostedBy} 已转推` : '';
@@ -42,7 +51,8 @@ async function postDetails(data) {
     text: [context, body].filter(Boolean).join('\n\n'),
     author,
     counts,
-    createdAt: data.pubDate ? `${data.pubDate.replace(' ', 'T')}:00Z` : undefined
+    createdAt: data.pubDate ? `${data.pubDate.replace(' ', 'T')}:00Z` : undefined,
+    now: resolveNow(data.now, defaultNow)
   };
 }
 
@@ -80,7 +90,8 @@ async function readMedia(item) {
 }
 
 async function toPost(data) {
-  const post = await postDetails(data);
+  const now = resolveNow(data.now);
+  const post = await postDetails(data, now);
   const media = [];
   for (const item of data.mediaItems || []) {
     try { media.push(await readMedia(item)); } catch { /* Treat an unreadable download like a missing attachment. */ }
@@ -90,7 +101,7 @@ async function toPost(data) {
   } else if (media.length) {
     post.media = media.map(({ bytes, ...item }) => ({ ...item, data: bytes.toString('base64') }));
   }
-  if (data.quote) post.quote = await postDetails(data.quote);
+  if (data.quote) post.quote = await postDetails(data.quote, now);
   if (!post.text && !post.media && !post.quote) post.text = '（无正文）';
   return post;
 }
@@ -122,7 +133,7 @@ function renderPanels(xeet, initialPost) {
       const at = pageBreak(post.text);
       if (!at) throw error;
       // Only the last part carries the post's attachments and engagement counts.
-      pending.unshift({ text: post.text.slice(0, at), author: post.author, createdAt: post.createdAt },
+      pending.unshift({ text: post.text.slice(0, at), author: post.author, createdAt: post.createdAt, now: post.now },
         { ...post, text: post.text.slice(at) });
     }
   }
@@ -156,4 +167,4 @@ async function renderCard(data) {
   return { png: await joinPanels(rendered), reports: rendered.map(item => item.report) };
 }
 
-module.exports = { renderCard, getTranslationLabel, translationText };
+module.exports = { renderCard, toPost, renderPanels, getTranslationLabel, translationText };
