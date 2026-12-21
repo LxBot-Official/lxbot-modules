@@ -10,10 +10,14 @@ const { createTestContext } = require("@lxbot/plugin-sdk");
 const kopPlugin = require("./main.cjs");
 const {
   parseScoreToInt,
+  parsePointToInt,
   formatScorePercent,
+  formatPointScore,
   formatScoreDiff,
+  formatPointDiff,
   parseRankingJson,
   parseRankingHtml,
+  parseRankingNuxtChunk,
   parseRankingData,
   buildRegionView,
 } = require("./fetcher.cjs");
@@ -922,4 +926,270 @@ test("官网样式卡片保留短榜入选线说明、双服40人、同分DX分�
   assert.deepEqual(pixel(75,440), [43,40,34]);
   const [r,g,b] = pixel(12,12);
   assert.ok(b > r && b > 150 && g > 60); // blue mosaic actually decoded
+});
+
+function makeOngekiJsonFixture() {
+  return {
+    aggregateDate: "2026-12-21 04:00:00",
+    rankingList: [
+      { userName: "ぷーま", point: 4040000, rank: 1, subPoint: 15456, updateDate: "", imgURL: null },
+      { userName: "ＴＡＫＥＲＵＮ", point: 4040000, rank: 2, subPoint: 15447, updateDate: "", imgURL: null },
+      { userName: "サメライドかなこ", point: 4040000, rank: 3, subPoint: 15441, updateDate: "", imgURL: null },
+      { userName: "ａｂｒ", point: 4040000, rank: 4, subPoint: 15440, updateDate: "", imgURL: null },
+      { userName: "のすけナルキッス", point: 4040000, rank: 5, subPoint: 15437, updateDate: "", imgURL: null },
+      { userName: "Ｈ：Ｈ", point: 4040000, rank: 6, subPoint: 15436, updateDate: "", imgURL: null },
+      { userName: "ＪｕｍｐＫｉｎｇ", point: 4040000, rank: 7, subPoint: 15428, updateDate: "", imgURL: null },
+      { userName: "いたがき", point: 4040000, rank: 8, subPoint: 15394, updateDate: "", imgURL: null },
+      { userName: "ＰＣＨ", point: 4040000, rank: 9, subPoint: 15379, updateDate: "", imgURL: null },
+      { userName: "うめちゃん．．．", point: 4039962, rank: 10, subPoint: 15358, updateDate: "", imgURL: null },
+      { userName: "コガチャイ", point: 4039946, rank: 11, subPoint: 15415, updateDate: "", imgURL: null },
+      { userName: "ｃ", point: 4039904, rank: 12, subPoint: 15360, updateDate: "", imgURL: null },
+    ],
+  };
+}
+
+function makeChuniJpNuxtChunkFixture() {
+  const arr = [
+    { rank: "1", name: "設楽", point: "6,059,993 ", date: "2026/12/20 13:48" },
+    { rank: "2", name: "うたわれないもの", point: "6,059,985 ", date: "2026/12/19 21:43" },
+    { rank: "3", name: "ｈｏｐｅ．", point: "6,059,979 ", date: "2026/12/16 21:49" },
+    { rank: "4", name: "ＨＰＳ", point: "6,059,978 ", date: "2026/12/15 18:31" },
+    { rank: "5", name: "わむ", point: "6,059,977 ", date: "2026/12/15 20:49" },
+    { rank: "6", name: "もうだめだ", point: "6,059,969 ", date: "2026/12/13 16:06" },
+    { rank: "7", name: "ＨＡＫＵ", point: "6,059,962 ", date: "2026/12/11 20:49" },
+    { rank: "8", name: "ＫＯＥＤＡ", point: "6,059,944 ", date: "2026/12/16 15:49" },
+    { rank: "9", name: "しろ", point: "6,059,942 ", date: "2026/12/17 17:17" },
+    { rank: "10", name: "Ｓｔａｒｒｙ＊", point: "6,059,941 ", date: "2026/12/20 22:07" },
+  ];
+  return `const m=JSON.parse('${JSON.stringify(arr)}');export{m as default};`;
+}
+
+function makeChuniIntlNuxtChunkFixture() {
+  const arr = [
+    { rank: "1", name: "ＩＮＦД", point: "6,059,873 ", date: "2026/12/14 01:48" },
+    { rank: "2", name: "ＪＡＫＡＤＳ", point: "6,059,860 ", date: "2026/12/20 22:47" },
+    { rank: "3", name: "☆ＭＧＭＴ☆", point: "6,059,854 ", date: "2026/12/18 18:24" },
+  ];
+  return `const a=JSON.parse('${JSON.stringify(arr)}');export{a as r};`;
+}
+
+test("ONGEKI JSON parsing, point formatting, tied P-Score diff and SVG/PNG rendering", async () => {
+  assert.equal(parsePointToInt("4,040,000"), 4040000);
+  assert.equal(parsePointToInt("6,059,993 "), 6059993);
+  assert.equal(formatPointScore(4040000), "4,040,000");
+  assert.equal(formatPointDiff(-38), "-38");
+  assert.equal(formatPointDiff(0), "±0");
+
+  const parsed = parseRankingJson(makeOngekiJsonFixture(), "jp", "ongeki");
+  assert.equal(parsed.game, "ongeki");
+  assert.equal(parsed.passingRank, 8);
+  assert.equal(parsed.updatedAt, "2026/12/21 04:00:00");
+  assert.equal(parsed.entries.length, 12);
+  assert.equal(parsed.entries[0].scoreText, "4,040,000");
+  assert.equal(parsed.entries[0].subScore, 15456);
+
+  const view = buildRegionView(parsed, 10);
+  assert.equal(view.rows.length, 10);
+  assert.equal(view.cutoffEntry.rank, 8);
+  assert.equal(view.rows[7].qualified, true);
+  assert.equal(view.rows[8].qualified, false);
+  // Rank 9 tied at 4,040,000 with rank 8 (15394 vs 15379 => P -15)
+  assert.equal(view.rows[8].diffLabel, "同分 (P -15)");
+  // Rank 10 is 38 technical points behind 4,040,000
+  assert.equal(view.rows[9].diffLabel, "-38");
+
+  const outDir = makeTempDir();
+  try {
+    const data = { game: "ongeki", jp: view };
+    const svg = buildRankingSvg(data);
+    assert.ok(svg.includes("ONGEKI"));
+    assert.ok(svg.includes("予選通過ライン · TOP 8（4,040,000）"));
+    assert.ok(svg.includes("P  15456"));
+    assert.ok(svg.includes("同分 (P -15)"));
+    assert.ok(svg.includes("-38"));
+    assert.ok(svg.includes("#ff468a"));
+    assert.doesNotMatch(svg, /国际服/);
+
+    const rendered = await renderRankingPng(data, { outDir });
+    assert.equal(rendered.width, CANVAS_WIDTH);
+    assert.ok(rendered.height > 800);
+    assert.deepEqual(fs.readFileSync(rendered.outputPath).subarray(0, 8), PNG_MAGIC);
+  } finally {
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("/kop ogk / ongeki / 音击 commands, limits, button switch, and JP-only validation", async () => {
+  const outDir = makeTempDir();
+  const calls = [];
+  const multiFetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).includes("/ongeki/eventId1601051701.json")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(makeOngekiJsonFixture()) };
+    }
+    if (String(url).includes("/maimai_itr/")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(makeIntlJsonFixture()) };
+    }
+    if (String(url).includes("/maimai/")) {
+      return { ok: true, status: 200, text: async () => JSON.stringify(makeJpJsonFixture()) };
+    }
+    return { ok: false, status: 404, text: async () => "Not Found" };
+  };
+
+  const t = await createTestContext();
+  try {
+    await t.load(kopPlugin, { fetchImpl: multiFetch, outDir });
+
+    for (const cmd of ["/kop ogk", "/kop ongeki 12", "/kop 音击 -n 8", "/kop ogk 日服 10"]) {
+      const res = await t.command(cmd);
+      assert.equal(res.matched, true);
+      assert.equal(res.messages[0].elements[0].type, "image", cmd);
+      assert.ok(fs.existsSync(res.messages[0].elements[0].attrs.path));
+    }
+
+    // ONGEKI has no international server -> reject intl requests cleanly without fetching
+    const beforeCalls = calls.length;
+    const noIntl1 = await t.command("/kop ogk 国际服");
+    assert.match(noIntl1.messages[0].text, /仅开放日服/);
+    const noIntl2 = await t.command("/kop ogk -i 2");
+    assert.match(noIntl2.messages[0].text, /仅开放日服/);
+    const badRange = await t.command("/kop 音击 25");
+    assert.match(badRange.messages[0].text, /1~20/);
+    assert.equal(calls.length, beforeCalls);
+
+    // Interactive button callbacks switch across ongeki, maimai, and chunithm
+    const swOgk = await t.button({ id: "switch", label: "音击 ONGEKI", messageId: "m1", payload: { game: "ongeki" } });
+    assert.equal(swOgk.messages[0].elements[0].type, "image");
+    assert.ok(calls.at(-1).includes("/ongeki/eventId1601051701.json"));
+
+    const swMai = await t.button({ id: "switch", label: "舞萌 DX", messageId: "m2", payload: { game: "maimai" } });
+    assert.equal(swMai.messages[0].elements[0].type, "image");
+
+    const swChuni = await t.button({ id: "switch", label: "中二 CHUNITHM", messageId: "m3", payload: { game: "chunithm" } });
+    assert.equal(swChuni.messages[0].elements[0].type, "text");
+    assert.match(swChuni.messages[0].text, /CHUNITHM-NET/);
+  } finally {
+    await t.dispose();
+  }
+
+  // ONGEKI upstream failure degrades gracefully
+  const tFail = await createTestContext();
+  try {
+    await tFail.load(kopPlugin, {
+      fetchImpl: async () => ({ ok: false, status: 503, text: async () => "Service Unavailable" }),
+      outDir,
+    });
+    const res = await tFail.command("/kop ogk");
+    assert.equal(res.messages[0].elements[0].type, "text");
+    assert.match(res.messages[0].text, /暂时无法拉取.*音击/);
+    assert.match(res.messages[0].text, /HTTP 503/);
+  } finally {
+    await tFail.dispose();
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
+});
+
+test("CHUNITHM honest unpublished status when official ranking page is 404, and auto-parse when published", async () => {
+  const outDir = makeTempDir();
+
+  // Case 1: Current official state (404 on /kop8th/chunithm/ranking/ and /kop8th/chunithm_itr_en/ranking/)
+  const fetch404 = async (url) => ({ ok: false, status: 404, text: async () => "404 Not Found" });
+  const t1 = await createTestContext();
+  try {
+    await t1.load(kopPlugin, { fetchImpl: fetch404, outDir });
+    for (const cmd of ["/kop chuni", "/kop chunithm", "/kop 中二", "/kop 中二 日服", "/kop chuni 国际服"]) {
+      const res = await t1.command(cmd);
+      assert.equal(res.matched, true);
+      assert.equal(res.messages[0].elements[0].type, "text", cmd);
+      assert.match(res.messages[0].text, /暂未公开免登录|尚未公开免登录/);
+      assert.match(res.messages[0].text, /CHUNITHM-NET/);
+      if (cmd.includes("日服")) {
+        assert.match(res.messages[0].text, /日服分区/);
+        assert.doesNotMatch(res.messages[0].text, /国际服分区/);
+      } else if (cmd.includes("国际服")) {
+        assert.match(res.messages[0].text, /国际服分区/);
+        assert.doesNotMatch(res.messages[0].text, /日服分区/);
+      } else {
+        assert.match(res.messages[0].text, /日服分区/);
+        assert.match(res.messages[0].text, /国际服分区/);
+      }
+    }
+  } finally {
+    await t1.dispose();
+  }
+
+  // Case 2: Future state when SEGA publishes static Nuxt ranking pages (KOP 7th pattern)
+  const parsedChunk = parseRankingNuxtChunk(makeChuniJpNuxtChunkFixture(), "jp", "chunithm");
+  assert.equal(parsedChunk.entries.length, 10);
+  assert.equal(parsedChunk.entries[0].scoreText, "6,059,993");
+  assert.equal(parsedChunk.entries[0].recordDate, "2026/12/20 13:48");
+
+  const fetchPublished = async (url) => {
+    const u = String(url);
+    if (u === "https://maimai.sega.jp/kop8th/chunithm/ranking/") {
+      return { ok: true, status: 200, text: async () => `<script type="module" src="/kop8th/_nuxt/entryJp.js"></script>` };
+    }
+    if (u === "https://maimai.sega.jp/kop8th/_nuxt/entryJp.js") {
+      return { ok: true, status: 200, text: async () => `{path:"/chunithm/ranking",component:()=>import("./chuniJpRank.js")}` };
+    }
+    if (u === "https://maimai.sega.jp/kop8th/_nuxt/chuniJpRank.js") {
+      return { ok: true, status: 200, text: async () => makeChuniJpNuxtChunkFixture() };
+    }
+    if (u === "https://maimai.sega.com/kop8th/chunithm_itr_en/ranking/") {
+      return { ok: true, status: 200, text: async () => `<script type="module" src="/kop8th/_nuxt/entryIntl.js"></script>` };
+    }
+    if (u === "https://maimai.sega.com/kop8th/_nuxt/entryIntl.js") {
+      return { ok: true, status: 200, text: async () => `{path:"/chunithm_itr_en/ranking",component:()=>import("./chuniIntlRank.js")}` };
+    }
+    if (u === "https://maimai.sega.com/kop8th/_nuxt/chuniIntlRank.js") {
+      return { ok: true, status: 200, text: async () => `import{r as e}from"./chuniIntlData.js";export default{};` };
+    }
+    if (u === "https://maimai.sega.com/kop8th/_nuxt/chuniIntlData.js") {
+      return { ok: true, status: 200, text: async () => makeChuniIntlNuxtChunkFixture() };
+    }
+    return { ok: false, status: 404, text: async () => "Not Found" };
+  };
+
+  const t2 = await createTestContext();
+  try {
+    await t2.load(kopPlugin, { fetchImpl: fetchPublished, outDir });
+    const resBoth = await t2.command("/kop chuni");
+    assert.equal(resBoth.messages[0].elements[0].type, "image");
+    assert.deepEqual(fs.readFileSync(resBoth.messages[0].elements[0].attrs.path).subarray(0, 8), PNG_MAGIC);
+
+    const resJpOnly = await t2.command("/kop 中二 日服 10");
+    assert.equal(resJpOnly.messages[0].elements[0].type, "image");
+
+    const resIntlOnly = await t2.command("/kop chuni 国际服 3");
+    assert.equal(resIntlOnly.messages[0].elements[0].type, "image");
+
+    const chuniSvg = buildRankingSvg({
+      game: "chunithm",
+      jp: buildRegionView(parsedChunk, 10),
+      intl: buildRegionView(parseRankingNuxtChunk(makeChuniIntlNuxtChunkFixture(), "intl", "chunithm"), 3),
+    });
+    assert.ok(chuniSvg.includes("CHUNITHM"));
+    assert.ok(chuniSvg.includes("最终结果"));
+    assert.ok(chuniSvg.includes("予選通過ライン · TOP 8（6,059,944）"));
+    assert.ok(chuniSvg.includes("予選通過ライン · TOP 2（6,059,860）"));
+    assert.ok(chuniSvg.includes("#fcea23"));
+  } finally {
+    await t2.dispose();
+  }
+
+  // Case 3: CHUNITHM upstream 500/network failure returns error text (not unpublished notice)
+  const t3 = await createTestContext();
+  try {
+    await t3.load(kopPlugin, {
+      fetchImpl: async () => ({ ok: false, status: 502, text: async () => "Bad Gateway" }),
+      outDir,
+    });
+    const resErr = await t3.command("/kop chuni");
+    assert.equal(resErr.messages[0].elements[0].type, "text");
+    assert.match(resErr.messages[0].text, /暂时无法拉取.*CHUNITHM/);
+    assert.match(resErr.messages[0].text, /HTTP 502/);
+  } finally {
+    await t3.dispose();
+    fs.rmSync(outDir, { recursive: true, force: true });
+  }
 });

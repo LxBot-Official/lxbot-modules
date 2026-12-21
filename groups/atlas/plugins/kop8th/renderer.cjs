@@ -26,14 +26,75 @@ const INK = "#14110d";
 const CREAM = "#fffefa";
 const COL = { nameMaxWidth: 450 };
 
-// Artwork from SEGA's public KOP 8th ranking pages, resized locally so that
-// generating a card never depends on another request or remote SVG resources.
-const art = Object.fromEntries(["event.png", "japan.png", "intl.png", "sky.jpg", "mosaic.jpg"].map(file => {
-  const [name, extension] = file.split(".");
+const GAME_THEMES = {
+  maimai: {
+    title: "maimai DX",
+    accent: CYAN,
+    border: "#30a4d2",
+    tileKey: "mosaic",
+    tileW: 280,
+    tileH: 251,
+    footerTip: "/kop -j 日服人数 -i 国际服人数　 · 　/kop 竞猜",
+    retryTip: "请稍后重新发送 /kop 刷新",
+    logo: {
+      jp: { key: "japan", x: 69, dy: 9, w: 151, h: 88 },
+      intl: { key: "intl", x: 58, dy: 19, w: 172, h: 78 },
+    },
+  },
+  ongeki: {
+    title: "ONGEKI",
+    accent: "#ff468a",
+    border: "#d93b75",
+    tileKey: "ongeki-bg",
+    tileW: 241,
+    tileH: 260,
+    footerTip: "/kop ogk [人数]　 · 　/kop 切换舞萌榜",
+    retryTip: "请稍后重新发送 /kop ogk 刷新",
+    logo: {
+      jp: { key: "ongeki", x: 58, dy: 13, w: 162, h: 85 },
+    },
+  },
+  chunithm: {
+    title: "CHUNITHM",
+    accent: "#fcea23",
+    border: "#ccb91b",
+    tileKey: "chuni-bg",
+    tileW: 171,
+    tileH: 230,
+    footerTip: "/kop chuni [-j 日服] [-i 国际服]",
+    retryTip: "请稍后重新发送 /kop chuni 刷新",
+    logo: {
+      jp: { key: "chuni-jp", x: 56, dy: 18, w: 176, h: 76 },
+      intl: { key: "chuni-intl", x: 56, dy: 18, w: 176, h: 76 },
+    },
+  },
+};
+
+// Artwork from SEGA's public KOP 8th pages, resized locally so generating a card
+// never depends on remote fetches. Optional extra assets fall back gracefully if absent.
+const ART_FILES = [
+  "event.png",
+  "japan.png",
+  "intl.png",
+  "sky.jpg",
+  "mosaic.jpg",
+  "ongeki.png",
+  "ongeki-bg.jpg",
+  "chuni-jp.png",
+  "chuni-intl.png",
+  "chuni-bg.jpg",
+];
+const art = {};
+for (const file of ART_FILES) {
+  const fullPath = path.join(__dirname, file);
+  if (!fs.existsSync(fullPath)) continue;
+  const dot = file.lastIndexOf(".");
+  const name = file.slice(0, dot);
+  const extension = file.slice(dot + 1);
   const type = extension === "jpg" ? "jpeg" : "png";
-  const encoded = fs.readFileSync(path.join(__dirname, file)).toString("base64");
-  return [name, `data:image/${type};base64,${encoded}`];
-}));
+  const encoded = fs.readFileSync(fullPath).toString("base64");
+  art[name] = `data:image/${type};base64,${encoded}`;
+}
 
 function sanitizeXmlText(str) {
   return String(str ?? "")
@@ -101,12 +162,12 @@ function preparePlayerName(rawName, maxPx = COL.nameMaxWidth, baseFontSize = 33)
 }
 
 /**
- * Format "2026/12/12 07:00:00" -> "更新 12/12 07:00 JST".
+ * Format "2026/12/12 07:00:00" or "2026-12-21 04:00:00" -> "更新 12/12 07:00 JST".
  */
 function formatSectionUpdateTime(updatedAt) {
   const raw = String(updatedAt ?? "").trim();
   if (!raw) return "";
-  const m = raw.match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  const m = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})\s+(\d{1,2}):(\d{2})(?::\d{2})?$/);
   if (m) {
     const mm = m[2].padStart(2, "0");
     const dd = m[3].padStart(2, "0");
@@ -114,17 +175,22 @@ function formatSectionUpdateTime(updatedAt) {
     const min = m[5].padStart(2, "0");
     return `更新 ${mm}/${dd} ${hh}:${min} JST`;
   }
+  const d = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (d) {
+    return `更新 ${d[2].padStart(2, "0")}/${d[3].padStart(2, "0")} JST`;
+  }
   return `更新 ${raw.slice(0, 15)} JST`;
 }
 
 /**
  * Extract latest YYYY/MM/DD date across sections for the minimal page header.
  */
-function formatHeaderDate(jp, intl) {
+function formatHeaderDate(sections) {
+  const list = Array.isArray(sections) ? sections : [sections];
   const dates = [];
-  for (const sec of [jp, intl]) {
+  for (const sec of list) {
     if (!sec || !sec.updatedAt) continue;
-    const m = String(sec.updatedAt).match(/^(\d{4})\/(\d{1,2})\/(\d{1,2})/);
+    const m = String(sec.updatedAt).match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
     if (m) {
       const y = m[1];
       const mm = m[2].padStart(2, "0");
@@ -132,7 +198,11 @@ function formatHeaderDate(jp, intl) {
       dates.push(`${y}/${mm}/${dd}`);
     }
   }
-  if (dates.length === 0) return "";
+  if (dates.length === 0) {
+    return list.some((sec) => sec && !sec.error && Array.isArray(sec.rows) && sec.rows.length > 0)
+      ? "最终结果"
+      : "";
+  }
   dates.sort();
   return dates.at(-1);
 }
@@ -154,10 +224,13 @@ function star(x, y, r, color = GOLD) {
 }
 
 function image(name, x, y, w, h, stretch = false) {
+  if (!art[name]) return "";
   return `<image ${stretch ? 'preserveAspectRatio="none"' : ""} x="${x}" y="${y}" width="${w}" height="${h}" xlink:href="${art[name]}"/>`;
 }
 
-function header(date) {
+function header(date, theme) {
+  const gameTitle = theme.title;
+  const dateFamily = /[^\x20-\x7e]/.test(date) ? FONT_UI : FONT_JP;
   return `<path d="M0 0H960V137Q960 164 933 164H27Q0 164 0 137Z" fill="url(#tiles)" stroke="${GOLD}" stroke-width="5"/>
     <rect x="32" y="30" width="896" height="111" rx="56" fill="#100f18" opacity=".32"/>
     <rect x="32" y="22" width="896" height="111" rx="56" fill="#222122" stroke="${GOLD}" stroke-width="4"/>
@@ -165,36 +238,63 @@ function header(date) {
     <rect x="32" y="22" width="330" height="111" rx="56" fill="#050505" stroke="${GOLD}" stroke-width="4"/>
     ${image("event", 58, 39, 278, 77)}
     ${star(397, 78, 12)}
-    ${text(433, 67, "maimai DX", 26, GOLD, "start", FONT_JP)}
+    ${text(433, 67, gameTitle, 26, GOLD, "start", FONT_JP)}
     ${text(430, 111, "预选排行榜", 39)}
     ${star(652, 78, 12)}
-    ${text(783, 89, date, 29, CREAM, "middle", FONT_JP)}
+    ${text(783, 89, date, 29, CREAM, "middle", dateFamily)}
     ${star(480, 164, 22)} `;
 }
 
-function line(y, section) {
+function line(y, section, accent) {
   const title = `予選通過ライン · TOP ${section.passingRank}（${section.cutoffEntry.scoreText}）`;
-  return `<path d="M54 ${y + 31}h153M753 ${y + 31}h153" stroke="${CYAN}" stroke-width="2"/>
-    ${text(480, y + 40, title, 25, CYAN, "middle", FONT_JP)}`;
+  return `<path d="M54 ${y + 31}h153M753 ${y + 31}h153" stroke="${accent}" stroke-width="2"/>
+    ${text(480, y + 40, title, 25, accent, "middle", FONT_JP)}`;
 }
 
-function renderSection(section, top) {
+function formatSubLine(section, row) {
+  const subLabel = section.subLabel !== undefined
+    ? section.subLabel
+    : (section.game === "ongeki" ? "P-SCORE" : section.game === "chunithm" ? null : "DX");
+  const subVal = row.subScore ?? row.dxScore;
+  if (subLabel === "P-SCORE") {
+    return `P  ${subVal ?? "–"}`;
+  }
+  if (subLabel) {
+    return `${subLabel}  ${subVal ?? "–"}`;
+  }
+  if (row.recordDate) {
+    return row.recordDate;
+  }
+  return "";
+}
+
+function renderSection(section, top, theme) {
   const isIntl = section.region === "intl";
   const rows = section.rows;
   const parts = [];
-  const logo = isIntl ? image("intl", 58, top + 19, 172, 78) : image("japan", 69, top + 9, 151, 88);
-  parts.push(logo, text(251, top + 70, isIntl ? "国际服" : "日服", 35));
+  const logoSpec = theme.logo[isIntl ? "intl" : "jp"];
+  const logoSvg = logoSpec && art[logoSpec.key]
+    ? image(logoSpec.key, logoSpec.x, top + logoSpec.dy, logoSpec.w, logoSpec.h)
+    : `<rect x="58" y="${top + 24}" width="172" height="60" rx="12" fill="#1e1c18" stroke="${theme.accent}" stroke-width="2"/>` +
+      text(144, top + 64, theme.title, 24, theme.accent, "middle", FONT_JP);
+
+  const regionText = section.label || (isIntl ? "国际服" : "日服");
+  parts.push(logoSvg, text(251, top + 70, regionText, 35));
   const tag = isIntl ? 376 : 339;
+  const updateStr = section.error
+    ? (section.errorCode === "UNPUBLISHED" ? "官网未公开" : "拉取失败")
+    : (formatSectionUpdateTime(section.updatedAt) || (section.rows.length ? "最终结果" : ""));
+
   parts.push(`<path d="M${tag} ${top + 35}h134l-9 44h-134Z" fill="${GOLD}"/>`,
     text(tag + 62, top + 66, `TOP ${section.limit}`, 24, INK, "middle", FONT_JP),
-    text(903, top + 67, section.error ? "拉取失败" : formatSectionUpdateTime(section.updatedAt), 24,
+    text(903, top + 67, updateStr, 24,
       section.error ? "#ffa790" : "#e0dbcd", "end", FONT_UI, 500));
   let y = top + HEIGHT.section;
   if (section.error) {
     const error = preparePlayerName(String(section.error), 797, 25);
     parts.push(`<rect x="54" y="${y}" width="852" height="104" fill="#2d211e" stroke="#ff9974" stroke-width="2"/>`,
       text(80, y + 42, error.text, error.fontSize, "#ffb79d"),
-      text(80, y + 80, "请稍后重新发送 /kop 刷新", 23, "#ede7d7", "start", FONT_UI, 400));
+      text(80, y + 80, theme.retryTip, 23, "#ede7d7", "start", FONT_UI, 400));
     y += 104;
   } else {
     const index = rows.findIndex(r => r.rank === section.passingRank);
@@ -207,24 +307,28 @@ function renderSection(section, top) {
         const diff = !row.qualified && row.diffLabel;
         const clip = `name-${section.region}-${y}`;
         const fitted = preparePlayerName(row.userName);
+        const subText = formatSubLine(section, row);
+        const mainScoreY = subText ? y + 43 : y + 57;
         parts.push(`<rect x="54" y="${y}" width="852" height="${HEIGHT.row}" fill="${i % 2 ? "#2b2822" : INK}"/>`,
           text(106, y + 56, row.rank, 33, "#c2bfb7", "middle", FONT_JP),
           `<clipPath id="${clip}"><rect x="165" y="${y}" width="454" height="${HEIGHT.row}"/></clipPath>`,
           text(165, y + (diff ? 33 : 45) + Math.round(fitted.fontSize * 0.32), fitted.text, fitted.fontSize,
             CREAM, "start", FONT_JP, 700, `clip-path="url(#${clip})"`),
-          text(877, y + 43, row.scoreText, 36, CREAM, "end", FONT_JP),
-          text(877, y + 73, `DX  ${row.dxScore ?? "–"}`, 23, "#e5e3df", "end", FONT_JP, 500));
+          text(877, mainScoreY, row.scoreText, 36, CREAM, "end", FONT_JP));
+        if (subText) {
+          parts.push(text(877, y + 73, subText, 23, "#e5e3df", "end", FONT_JP, 500));
+        }
         if (diff) parts.push(text(166, y + 74, diff, 22, "#ffb193", "start", FONT_JP));
         y += HEIGHT.row;
       }
-      parts.push(`<rect x="54" y="${start}" width="852" height="${y - start}" stroke="#30a4d2" stroke-width="1.8" fill="none"/>`);
+      parts.push(`<rect x="54" y="${start}" width="852" height="${y - start}" stroke="${theme.border}" stroke-width="1.8" fill="none"/>`);
     };
     renderGroup(rows.slice(0, cutAfter));
     if (hasCutoff) {
       // A shortened list (e.g. -j 1) only gets a note. Do not draw a
       // qualification line under the first player when eight qualify.
       parts.push(index < 0 ? text(880, y + 40,
-        `第 ${section.passingRank} 名入选线　${section.cutoffEntry.scoreText}`, 25, CYAN, "end") : line(y, section));
+        `第 ${section.passingRank} 名入选线　${section.cutoffEntry.scoreText}`, 25, theme.accent, "end") : line(y, section, theme.accent));
       y += HEIGHT.line;
     }
     renderGroup(rows.slice(cutAfter));
@@ -239,25 +343,40 @@ function renderSection(section, top) {
 }
 
 function buildRankingSvg(data) {
-  const jp = renderSection(data.jp, HEIGHT.header);
-  const intlY = HEIGHT.header + jp.height + HEIGHT.gap;
-  const intl = renderSection(data.intl, intlY);
-  const footer = intlY + intl.height;
+  const game = data.game || data.jp?.game || data.intl?.game || "maimai";
+  const theme = GAME_THEMES[game] || GAME_THEMES.maimai;
+  const sections = [];
+  if (data.jp) sections.push(data.jp);
+  if (data.intl) sections.push(data.intl);
+
+  const renderedSections = [];
+  let currentY = HEIGHT.header;
+  for (let i = 0; i < sections.length; i++) {
+    if (i > 0) currentY += HEIGHT.gap;
+    const sec = renderSection(sections[i], currentY, theme);
+    renderedSections.push(sec.svg);
+    currentY += sec.height;
+  }
+
+  const footer = currentY;
   const height = footer + HEIGHT.footer;
+  const tileKey = art[theme.tileKey] ? theme.tileKey : "mosaic";
+  const tileW = tileKey === theme.tileKey ? theme.tileW : 280;
+  const tileH = tileKey === theme.tileKey ? theme.tileH : 251;
+
   return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${CANVAS_WIDTH}" height="${height}" viewBox="0 0 ${CANVAS_WIDTH} ${height}">
     <defs>
-      <pattern id="tiles" width="280" height="251" patternUnits="userSpaceOnUse">${image("mosaic", 0, 0, 280, 251)}</pattern>
+      <pattern id="tiles" width="${tileW}" height="${tileH}" patternUnits="userSpaceOnUse">${image(tileKey, 0, 0, tileW, tileH)}</pattern>
       <pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#575350" opacity=".52"/></pattern>
     </defs>
     <rect width="960" height="${height}" fill="#091126"/>
     ${image("sky", 0, 110, 960, height - 110, true)}
-    ${header(formatHeaderDate(data.jp, data.intl))}
-    ${jp.svg}
-    ${intl.svg}
+    ${header(formatHeaderDate(sections), theme)}
+    ${renderedSections.join("\n    ")}
     <rect x="31" y="${footer + 21}" width="898" height="51" rx="26" fill="#222" stroke="${GOLD}" stroke-width="2"/>
     ${star(64, footer + 47, 13)}
     ${text(91, footer + 55, "数据源　SEGA 官方预选榜", 22, "#e1d7b8")}
-    ${text(862, footer + 55, "/kop -j 日服人数 -i 国际服人数　 · 　/kop 竞猜", 22, CREAM, "end")}
+    ${text(862, footer + 55, theme.footerTip, 22, CREAM, "end")}
     ${star(897, footer + 47, 12)}
   </svg>`;
 }
@@ -326,6 +445,7 @@ module.exports = {
   DEFAULT_OUT_DIR,
   MAX_KEPT_FILES,
   CANVAS_WIDTH,
+  GAME_THEMES,
   escapeXml,
   preparePlayerName,
   formatSectionUpdateTime,
