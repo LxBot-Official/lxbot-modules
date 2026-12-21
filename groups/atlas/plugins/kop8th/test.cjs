@@ -5,6 +5,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const { createHmac, randomBytes } = require("node:crypto");
 const { createTestContext } = require("@lxbot/plugin-sdk");
 
 const kopPlugin = require("./main.cjs");
@@ -26,8 +28,10 @@ const {
   preparePlayerName,
   formatSectionUpdateTime,
   buildRankingSvg,
+  buildChunithmNoticeSvg,
   cleanupOldImages,
   renderRankingPng,
+  renderChunithmNoticePng,
 } = require("./renderer.cjs");
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -216,7 +220,7 @@ test("日文、西文与数字共用 JP 字体，保留中文、全角选手名�
   }
   assert.match(svg, /<text [^>]*font-family="Noto Sans CJK SC,[^>]*>预选排行榜<\/text>/);
   assert.match(svg, /更新<tspan xml:space="preserve" font-family="Noto Sans CJK JP,[^>]*> 12\/12 07:00 JST<\/tspan>/);
-  assert.match(svg, /<tspan [^>]*font-family="Noto Sans CJK JP,[^>]*>\/kop <\/tspan>竞猜/);
+  assert.match(svg, /<tspan [^>]*font-family="Noto Sans CJK JP,[^>]*>[^<]*\/kop <\/tspan>竞猜/);
   assert.doesNotMatch(svg, /letter-spacing|word-spacing|textLength|lengthAdjust/);
   assert.deepEqual(data, original);
 });
@@ -406,7 +410,7 @@ test("/kop degrades gracefully on single-region failure and both-region failure"
 
 // Prediction tests use isolated local SQLite files, SDK sessions, fixture rankings and
 // an injected clock. They never touch the live conversation's state or send messages.
-const { REGISTRATION_END, DEADLINE, EVENT_END } = require("./predictions.cjs");
+const { QUALIFYING_END, REGISTRATION_END, DEADLINE, EVENT_END } = require("./predictions.cjs");
 const ADMIN = { userId: "admin-id-private", isAdmin: true };
 const OWNER = { userId: "owner-id-private", isOwner: true };
 const JP_OPEN = "开盘 日服 1 2 3 4 5 6 7 8 确认";
@@ -416,9 +420,19 @@ async function pollFixture(testCase) {
   const dir = makeTempDir();
   const jp = makeJpJsonFixture();
   const intl = makeIntlJsonFixture();
+  const ongeki = makeOngekiJsonFixture();
   jp.update = "2026/12/21 07:00:00";
   intl.update = "2026/12/21 02:00:00 (JST)";
-  const state = { dir, jp, intl, time: REGISTRATION_END, offline: false, calls: 0 };
+  const state = {
+    dir,
+    jp,
+    intl,
+    ongeki,
+    chuniPublished: false,
+    time: REGISTRATION_END,
+    offline: false,
+    calls: 0,
+  };
   const config = {
     outDir: dir,
     now: () => state.clock ? state.clock() : state.time,
@@ -426,8 +440,36 @@ async function pollFixture(testCase) {
     fetchImpl: async url => {
       state.calls++;
       if (state.offline) throw new Error("network unavailable");
-      const body = url.includes("/maimai_itr/") ? intl : jp;
-      return { ok: true, text: async () => JSON.stringify(body) };
+      const u = String(url);
+      if (u.includes("/ongeki/")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(ongeki) };
+      }
+      if (u.includes("/chunithm") || u.includes("/_nuxt/")) {
+        if (!state.chuniPublished) {
+          return { ok: false, status: 404, text: async () => "404 Not Found" };
+        }
+        if (u === "https://maimai.sega.jp/kop8th/chunithm/ranking/") {
+          return { ok: true, status: 200, text: async () => `<script type="module" src="/kop8th/_nuxt/entryJp.js"></script>` };
+        }
+        if (u === "https://maimai.sega.jp/kop8th/_nuxt/entryJp.js") {
+          return { ok: true, status: 200, text: async () => `{path:"/chunithm/ranking",component:()=>import("./chuniJpRank.js")}` };
+        }
+        if (u === "https://maimai.sega.jp/kop8th/_nuxt/chuniJpRank.js") {
+          return { ok: true, status: 200, text: async () => makeChuniJpNuxtChunkFixture() };
+        }
+        if (u === "https://maimai.sega.com/kop8th/chunithm_itr_en/ranking/") {
+          return { ok: true, status: 200, text: async () => `<script type="module" src="/kop8th/_nuxt/entryIntl.js"></script>` };
+        }
+        if (u === "https://maimai.sega.com/kop8th/_nuxt/entryIntl.js") {
+          return { ok: true, status: 200, text: async () => `{path:"/chunithm_itr_en/ranking",component:()=>import("./chuniIntlRank.js")}` };
+        }
+        if (u === "https://maimai.sega.com/kop8th/_nuxt/chuniIntlRank.js") {
+          return { ok: true, status: 200, text: async () => makeChuniIntlNuxtChunkFixture() };
+        }
+        return { ok: false, status: 404, text: async () => "404 Not Found" };
+      }
+      const body = u.includes("/maimai_itr/") ? intl : jp;
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) };
     },
   };
   const reload = async () => {
@@ -461,7 +503,7 @@ async function pollFixture(testCase) {
 function confirmation(message) {
   assert.match(message, /首投待确认|改票待确认/);
   assert.match(message, /本人在 2 分钟内/);
-  const match = message.match(/^\/kop 竞猜 (确认 (?:日服|国际服) [0-9A-F]{10})$/m);
+  const match = message.match(/^\/kop 竞猜 (确认 (?:日服|国际服|音击|中二 日服|中二 国际服) [0-9A-F]{10})$/m);
   assert.ok(match, message);
   return match[1];
 }
@@ -778,17 +820,28 @@ test("赛事取消可分别作废，无名单也不能赛后补开", async t => 
 });
 
 const { KEY, PERIOD } = require("./schedule.cjs");
-const { verifiedRanks } = require("./finalists.cjs");
-function mockPage(f) {
-  const section = (fixture, size, title) => fixture.ranking.slice(0, size).map((row, i) => ({
-    name: row.userName,
+const { verifiedRanks, extractVerifiedFinalists, finalistSnapshotFromPage } = require("./finalists.cjs");
+function mockPage(f, options = {}) {
+  const section = (rows, size, title) => rows.slice(0, size).map((row, i) => ({
+    name: row.userName || row.name,
     rank: `予選${i + 1}位`,
     photo: `https://maimai.sega.jp/kop8th/_nuxt/${title}0${i + 1}.test.jpg`,
   }));
+  const chuniJp = parseRankingNuxtChunk(makeChuniJpNuxtChunkFixture(), "jp", "chunithm").entries;
+  const chuniIntl = parseRankingNuxtChunk(makeChuniIntlNuxtChunkFixture(), "intl", "chunithm").entries;
+  const groups = [
+    section(f.jp.ranking, 8, "maimai"),
+    section(f.ongeki.rankingList, 8, "ongeki"),
+    section(f.intl.ranking, 2, "maimai-int"),
+  ];
+  if (options.includeChunithm !== false) {
+    groups.push(section(chuniJp, 8, "chunithm"));
+    groups.push(section(chuniIntl, 2, "chunithm-int"));
+  }
   return {
     location: "https://maimai.sega.jp/kop8th/final/", heading: "ファイナリスト",
     title: "KING of Performai The 8th【KOP8th】",
-    groups: [section(f.jp, 8, "maimai"), section(f.jp, 8, "ongeki"), section(f.intl, 2, "maimai-int")],
+    groups,
   };
 }
 
@@ -804,6 +857,9 @@ test("普通群友只能核验第八届正式参赛名单，按服匹配，已�
   const response = await f.cmd("核验");
   assert.match(response, /日服已开盘/);
   assert.match(response, /国际服.*暂不开盘/);
+  assert.match(response, /音击日服已开盘/);
+  assert.match(response, /中二日服已开盘/);
+  assert.match(response, /中二国际服已开盘/);
   assert.match(await f.cmd("国际服 1"), /未开盘/);
   assert.match(await f.vote("日服 1"), /投票成功/);
   await f.reload();
@@ -813,13 +869,12 @@ test("普通群友只能核验第八届正式参赛名单，按服匹配，已�
   assert.match(await f.cmd("核验"), /保持不变/);
   assert.match(await f.cmd("名单"), /你的选择 #1 ＤＡＩ/);
   assert.equal(f.reads, 2);
-  assert.equal(f.calls, 3);
 });
 
 test("核验拒绝旧届、错误项目、不完整名单、重复名字、顺序错误和预选榜页面", async t => {
   const f = await pollFixture(t);
   const snap = {players: f.intl.ranking.map(r => ({name:r.userName,rank:+r.rank}))};
-  assert.deepEqual(verifiedRanks(mockPage(f), "intl", snap), ["1", "2"]);
+  assert.deepEqual(verifiedRanks(mockPage(f, { includeChunithm: false }), "intl", snap), ["1", "2"]);
   for (const change of [
     p => {p.title = "KING of Performai The 7th";},
     p => {p.location = "https://maimai.sega.jp/kop8th/maimai/ranking/";},
@@ -830,11 +885,11 @@ test("核验拒绝旧届、错误项目、不完整名单、重复名字、顺�
     p => {p.groups[2][0].name = p.groups[2][1].name;},
     p => p.groups[2].reverse(),
   ]) {
-    const page = mockPage(f); change(page);
+    const page = mockPage(f, { includeChunithm: false }); change(page);
     assert.equal(verifiedRanks(page, "intl", snap), null);
   }
   snap.players.push({rank:91, name:snap.players[0].name});
-  assert.equal(verifiedRanks(mockPage(f), "intl", snap), null);
+  assert.equal(verifiedRanks(mockPage(f, { includeChunithm: false }), "intl", snap), null);
   assert.match(await f.cmd("核验"), /暂未/);
   assert.match(await f.cmd("核验"), /暂未/);
   assert.equal(f.reads, 1);
@@ -860,7 +915,8 @@ test("普通消息放行，静默唤醒按3小时核验，重启恢复且不重�
   assert.equal(f.reads, 1);
   assert.equal(Date.parse(f.ctx.wakes.at(-1).at), REGISTRATION_END + PERIOD);
   await f.reload();
-  f.page = mockPage(f);
+  // First wake with only maimai + ongeki published (no CHUNITHM yet) keeps wake scheduled
+  f.page = mockPage(f, { includeChunithm: false });
   await f.ctx.message("继续聊");
   assert.equal(Date.parse(f.ctx.wakes.at(-1).at), REGISTRATION_END + PERIOD);
   await f.ctx.wake(KEY, first.payload);
@@ -870,12 +926,24 @@ test("普通消息放行，静默唤醒按3小时核验，重启恢复且不重�
   await f.ctx.wake(KEY, f.ctx.wakes.at(-1).payload);
   assert.equal(f.reads, 2);
   assert.equal(f.ctx.sent.length, 0);
-  assert.equal(f.ctx.wakes.at(-1).type, "cancel");
+  assert.equal(f.ctx.wakes.at(-1).type, "schedule");
   assert.match(await f.vote("日服 1"), /投票成功/);
   assert.match(await f.vote("国际服 2"), /投票成功/);
+  assert.match(await f.vote("音击 1"), /投票成功/);
+  // Next wake with CHUNITHM finalists also published opens remaining slots and cancels wake
+  f.page = mockPage(f, { includeChunithm: true });
+  f.time += PERIOD;
+  const sentBefore = f.ctx.sent.length;
+  const tickFinal = await f.ctx.wake(KEY, f.ctx.wakes.at(-1).payload);
+  assert.equal(f.reads, 3);
+  assert.equal(tickFinal.sentCount, 0);
+  assert.equal(f.ctx.sent.length, sentBefore);
+  assert.equal(f.ctx.wakes.at(-1).type, "cancel");
+  assert.match(await f.vote("中二 日服 1"), /投票成功/);
+  assert.match(await f.vote("中二 国际服 2"), /投票成功/);
   f.time = DEADLINE;
   await f.ctx.wake(KEY, {});
-  assert.equal(f.reads, 2);
+  assert.equal(f.reads, 3);
   assert.match(await f.cmd("核验"), /封盘时间/);
 });
 
@@ -1066,8 +1134,19 @@ test("/kop ogk / ongeki / 音击 commands, limits, button switch, and JP-only va
     assert.equal(swMai.messages[0].elements[0].type, "image");
 
     const swChuni = await t.button({ id: "switch", label: "中二 CHUNITHM", messageId: "m3", payload: { game: "chunithm" } });
-    assert.equal(swChuni.messages[0].elements[0].type, "text");
-    assert.match(swChuni.messages[0].text, /CHUNITHM-NET/);
+    assert.equal(swChuni.messages[0].elements[0].type, "image");
+    assert.ok(fs.existsSync(swChuni.messages[0].elements[0].attrs.path));
+    assert.deepEqual(fs.readFileSync(swChuni.messages[0].elements[0].attrs.path).subarray(0, 8), PNG_MAGIC);
+    const chuniLinks = swChuni.messages[0].elements.filter(el => el.type === "link");
+    assert.equal(chuniLinks.length, 2);
+
+    // Guess shortcut buttons open the corresponding game's prediction overview
+    const guessOgk = await t.button({ id: "guess", label: "音击竞猜", messageId: "m4", payload: { game: "ongeki" } }, { userId: "u-btn" });
+    assert.match(guessOgk.messages[0].text, /音击（ONGEKI）冠军竞猜/);
+    const guessChuni = await t.button({ id: "guess", label: "中二竞猜", messageId: "m5", payload: { game: "chunithm" } }, { userId: "u-btn" });
+    assert.match(guessChuni.messages[0].text, /中二（CHUNITHM）冠军竞猜/);
+    const guessMai = await t.button({ id: "guess", label: "舞萌竞猜", messageId: "m6", payload: { game: "maimai" } }, { userId: "u-btn" });
+    assert.match(guessMai.messages[0].text, /舞萌冠军竞猜/);
   } finally {
     await t.dispose();
   }
@@ -1093,27 +1172,61 @@ test("CHUNITHM honest unpublished status when official ranking page is 404, and 
   const outDir = makeTempDir();
 
   // Case 1: Current official state (404 on /kop8th/chunithm/ranking/ and /kop8th/chunithm_itr_en/ranking/)
+  // Renders a styled KOP 8th CHUNITHM notice card PNG + interactive switch/guess/link buttons (no raw URL text dump).
   const fetch404 = async (url) => ({ ok: false, status: 404, text: async () => "404 Not Found" });
   const t1 = await createTestContext();
   try {
-    await t1.load(kopPlugin, { fetchImpl: fetch404, outDir });
+    await t1.load(kopPlugin, { fetchImpl: fetch404, outDir, now: () => QUALIFYING_END + 3600000 });
     for (const cmd of ["/kop chuni", "/kop chunithm", "/kop 中二", "/kop 中二 日服", "/kop chuni 国际服"]) {
       const res = await t1.command(cmd);
       assert.equal(res.matched, true);
-      assert.equal(res.messages[0].elements[0].type, "text", cmd);
-      assert.match(res.messages[0].text, /暂未公开免登录|尚未公开免登录/);
-      assert.match(res.messages[0].text, /CHUNITHM-NET/);
+      const els = res.messages[0].elements;
+      assert.equal(els[0].type, "image", cmd);
+      assert.ok(fs.existsSync(els[0].attrs.path), cmd);
+      assert.deepEqual(fs.readFileSync(els[0].attrs.path).subarray(0, 8), PNG_MAGIC);
+      const btns = els.filter(el => el.type === "button");
+      const links = els.filter(el => el.type === "link");
+      assert.equal(btns.length, 3, cmd);
+      assert.ok(btns.some(b => b.attrs.id === "guess" && b.attrs.payload?.game === "chunithm"), cmd);
       if (cmd.includes("日服")) {
-        assert.match(res.messages[0].text, /日服分区/);
-        assert.doesNotMatch(res.messages[0].text, /国际服分区/);
+        assert.equal(links.length, 1, cmd);
+        assert.equal(links[0].attrs.url, "https://maimai.sega.jp/kop8th/chunithm/");
       } else if (cmd.includes("国际服")) {
-        assert.match(res.messages[0].text, /国际服分区/);
-        assert.doesNotMatch(res.messages[0].text, /日服分区/);
+        assert.equal(links.length, 1, cmd);
+        assert.equal(links[0].attrs.url, "https://maimai.sega.com/kop8th/chunithm_itr_en/");
       } else {
-        assert.match(res.messages[0].text, /日服分区/);
-        assert.match(res.messages[0].text, /国际服分区/);
+        assert.equal(links.length, 2, cmd);
+        assert.equal(links[0].attrs.url, "https://maimai.sega.jp/kop8th/chunithm/");
+        assert.equal(links[1].attrs.url, "https://maimai.sega.com/kop8th/chunithm_itr_en/");
       }
     }
+
+    // Verify SVG notice card content across schedule phases and regions
+    const svgDuring = withoutFontSpans(buildChunithmNoticeSvg({ regions: ["jp", "intl"], now: QUALIFYING_END - 3600000 }));
+    assert.ok(svgDuring.includes("预选进行中"));
+    assert.ok(svgDuring.includes("TOP 8 晋级"));
+    assert.ok(svgDuring.includes("TOP 2 晋级"));
+    assert.ok(svgDuring.includes("chunithm.sega.com"));
+    assert.ok(!svgDuring.includes("chunithm-net-eng.com"));
+    assert.ok(svgDuring.includes("/kop chuni [日服|国际服]"));
+
+    const svgAfterQual = withoutFontSpans(buildChunithmNoticeSvg({ regions: ["jp"], now: QUALIFYING_END + 3600000 }));
+    assert.ok(svgAfterQual.includes("待公布最终榜"));
+    assert.ok(svgAfterQual.includes("决赛确认表单截止 2026/12/21 23:59 JST"));
+    assert.ok(!svgAfterQual.includes("TOP 2 晋级"));
+
+    const svgAfterReg = withoutFontSpans(buildChunithmNoticeSvg({ regions: ["jp"], now: REGISTRATION_END + 3600000 }));
+    assert.ok(svgAfterReg.includes("决赛报名已截止"));
+
+    const renderedNotice = await renderChunithmNoticePng({ regions: ["intl"], now: QUALIFYING_END + 3600000 }, { outDir });
+    assert.equal(renderedNotice.width, CANVAS_WIDTH);
+    assert.deepEqual(fs.readFileSync(renderedNotice.outputPath).subarray(0, 8), PNG_MAGIC);
+
+    // Exported text notice helper also stays accurate and uses chunithm.sega.com
+    const textNotice = kopPlugin.buildChunithmUnpublishedNotice(["jp", "intl"], QUALIFYING_END + 3600000);
+    assert.match(textNotice, /线上预选已于 12\/20 23:59 JST 结束/);
+    assert.match(textNotice, /chunithm\.sega\.com/);
+    assert.doesNotMatch(textNotice, /chunithm-net-eng\.com/);
   } finally {
     await t1.dispose();
   }
@@ -1193,3 +1306,243 @@ test("CHUNITHM honest unpublished status when official ranking page is 404, and 
     fs.rmSync(outDir, { recursive: true, force: true });
   }
 });
+
+test("音击（ONGEKI）冠军竞猜全流程：日服前 8、拒绝国际服、多入口别名、独立票仓、调整与结算", async t => {
+  const f = await pollFixture(t);
+
+  // Overview via multiple entry syntaxes
+  const guide1 = await f.cmd("音击");
+  assert.match(guide1, /音击（ONGEKI）冠军竞猜/);
+  assert.match(guide1, /仅开放日服分区（前 8 晋级）/);
+  assert.match(guide1, /音击日服 · 未开盘/);
+
+  const guideAlt = (await f.ctx.command("/kop 音击 竞猜", { userId: "u1-private" })).messages[0].text;
+  assert.match(guideAlt, /音击（ONGEKI）冠军竞猜/);
+  const guideMy = await f.cmd("我的 ogk");
+  assert.match(guideMy, /音击（ONGEKI）冠军竞猜/);
+
+  // Preview list before opening shows top 8 only (excludes #9)
+  const preview = await f.cmd("名单 音击");
+  assert.match(preview, /音击冠军竞猜名单/);
+  assert.match(preview, /#1 ぷーま/);
+  assert.match(preview, /#8 いたがき/);
+  assert.doesNotMatch(preview, /#9|ＰＣＨ/);
+
+  // Reject impossible international region on every command form
+  for (const bad of ["音击 国际服", "音击国际服 #1", "名单 音击 国际服", "开盘 音击 国际服 1 2 确认"]) {
+    assert.match(await f.cmd(bad, ADMIN), /仅开放日服/);
+  }
+
+  // Manual preview + confirm opening top 8
+  assert.match(await f.cmd("开盘 音击 1 2 3 4 5 6 7 8", ADMIN), /音击日服 · 开盘预览，尚未生效（8\/8 席）/);
+  assert.match(await f.cmd("开盘 音击 1 2 3 4 5 6 7 8 确认", ADMIN), /音击日服已开盘 · 8 席/);
+
+  // Open maimai JP as well to verify complete vote isolation
+  assert.match(await f.cmd(JP_OPEN, ADMIN), /日服已开盘/);
+  assert.match(await f.vote("日服 1", "u1-private"), /日服 · 投票成功 · #1 ＤＡＩ/);
+
+  // Vote on ONGEKI via alias & confirm with both `/kop 竞猜 确认 音击 <code>` and `/kop 竞猜 音击 确认 <code>`
+  const ogkPreview = await f.cmd("ogk #2", "u1-private");
+  assert.match(ogkPreview, /音击日服 · 首投待确认/);
+  assert.match(ogkPreview, /#2 ＴＡＫＥＲＵＮ/);
+  const ogkCode = ogkPreview.match(/\/kop 竞猜 确认 音击 ([0-9A-F]{10})/)[1];
+  assert.match(await f.cmd(`确认 音击 ${ogkCode}`, "u1-private"), /音击日服 · 投票成功 · #2 ＴＡＫＥＲＵＮ/);
+
+  // Leading-game form `/kop ogk 竞猜 #3` + `/kop 竞猜 音击 确认 <code>`
+  const ogkChange = (await f.ctx.command("/kop ogk 竞猜 #3", { userId: "u1-private" })).messages[0].text;
+  assert.match(ogkChange, /音击日服 · 改票待确认/);
+  const ogkCode2 = ogkChange.match(/\/kop 竞猜 确认 音击 ([0-9A-F]{10})/)[1];
+  assert.match(await f.cmd(`音击 确认 ${ogkCode2}`, "u1-private"), /音击日服 · 已改选 · #3 サメライドかなこ/);
+
+  // Default /kop 竞猜 overview shows maimai + compact line for active ONGEKI slot
+  const overview = await f.cmd("", "u1-private");
+  assert.match(overview, /日服 · 竞猜中 · 1 票\n你的选择 #1 ＤＡＩ/);
+  assert.match(overview, /音击日服 · 竞猜中 · 1 票 · 已选 #3 サメライドかなこ/);
+
+  // Roster adjustment, early close, and post-event settlement
+  assert.match(await f.cmd("调整 音击 1 2 3 4 5 6 7 9 确认", OWNER), /音击日服已调整 · 8 席/);
+  assert.match(await f.cmd("封盘 音击 确认", ADMIN), /音击日服已封盘/);
+  f.time = EVENT_END;
+  assert.match(await f.cmd("结算 音击 #3 确认", OWNER), /音击日服 · 已结算 · 1 票\n冠军 #3 サメライドかなこ · 1 人猜中/);
+});
+
+test("中二（CHUNITHM）冠军竞猜全流程：未公开诚实提示、官网决赛页核验开盘、静态榜开盘与双服独立投票", async t => {
+  const f = await pollFixture(t);
+
+  // 1) When official CHUNITHM ranking page is 404 (unpublished): honest status, no fabricated roster
+  const guide = await f.cmd("中二");
+  assert.match(guide, /中二（CHUNITHM）冠军竞猜/);
+  assert.match(guide, /中二日服 · 未开盘/);
+  assert.match(guide, /中二国际服 · 未开盘/);
+
+  const unpubList = await f.cmd("名单 中二");
+  assert.match(unpubList, /中二日服 · 官网暂未公开免登录预选排名页/);
+  assert.match(unpubList, /中二国际服 · 官网暂未公开免登录预选排名页/);
+
+  const unpubOpen = await f.cmd("开盘 中二 日服 1 2 3 4 5 6 7 8 确认", ADMIN);
+  assert.match(unpubOpen, /SEGA 官网暂未公开中二日服预选排名页/);
+
+  // Reject invalid / old-edition finalist pages for CHUNITHM
+  const badPage = mockPage(f, { includeChunithm: true });
+  badPage.title = "KING of Performai The 7th";
+  assert.equal(extractVerifiedFinalists(badPage, "chunithm:jp"), null);
+  assert.equal(finalistSnapshotFromPage(badPage, "chunithm:intl"), null);
+
+  // 2) Once SEGA publishes official 8th-edition finalist cards on /kop8th/final/ (even while ranking page is 404),
+  // `/kop 竞猜 核验 中二` opens both JP (top 8) and INTL (top 2)
+  f.page = mockPage(f, { includeChunithm: true });
+  const verifyRes = await f.cmd("核验 中二");
+  assert.match(verifyRes, /中二日服已开盘 · 8 席/);
+  assert.match(verifyRes, /中二国际服已开盘 · 2 席/);
+
+  // Missing region prompt when user writes `/kop 竞猜 中二 #1`
+  assert.match(await f.cmd("中二 #1"), /日服、国际服两个分区，请注明分区/);
+
+  // Vote in both JP and INTL using different command styles
+  assert.match(await f.vote("中二 日服 #1", "u1-private"), /中二日服 · 投票成功 · #1 設楽/);
+  assert.match(await f.vote("中二国际服 #2", "u1-private"), /中二国际服 · 投票成功 · #2 ＪＡＫＡＤＳ/);
+  const altVotePreview = (await f.ctx.command("/kop chuni 竞猜 日服 #8", { userId: "u2-private" })).messages[0].text;
+  assert.match(altVotePreview, /中二日服 · 首投待确认/);
+  assert.match(await f.cmd(confirmation(altVotePreview), "u2-private"), /中二日服 · 投票成功 · #8 ＫＯＥＤＡ/);
+
+  // Roster list & stats reflect votes cleanly
+  const chuniList = await f.cmd("名单 中二", "u1-private");
+  assert.match(chuniList, /#1 設楽　1 票/);
+  assert.match(chuniList, /#8 ＫＯＥＤＡ　1 票/);
+  assert.match(chuniList, /#2 ＪＡＫＡＤＳ　1 票/);
+
+  // Close & settle
+  assert.match(await f.cmd("封盘 中二 日服 确认", OWNER), /中二日服已封盘/);
+  assert.match(await f.cmd("封盘 中二 国际服 确认", OWNER), /中二国际服已封盘/);
+  f.time = EVENT_END;
+  assert.match(await f.cmd("结算 中二 日服 設楽 确认", ADMIN), /冠军 #1 設楽 · 1 人猜中/);
+  assert.match(await f.cmd("结算 中二 国际服 #2 确认", ADMIN), /冠军 #2 ＪＡＫＡＤＳ · 1 人猜中/);
+
+  // 3) Separate fixture: when SEGA publishes CHUNITHM static Nuxt ranking pages (no timestamp -> staticFinal=true),
+  // preview list and manual opening + cross-check with /kop8th/final/ both work
+  const f2 = await pollFixture(t);
+  f2.chuniPublished = true;
+  const staticPreview = await f2.cmd("名单 中二");
+  assert.match(staticPreview, /官方预选最终结果/);
+  assert.match(staticPreview, /#8 ＫＯＥＤＡ/);
+  assert.match(staticPreview, /#2 ＪＡＫＡＤＳ/);
+  assert.doesNotMatch(staticPreview, /#9|しろ/);
+  assert.match(await f2.cmd("开盘 中二 日服 1 2 3 4 5 6 7 8 确认", ADMIN), /中二日服已开盘 · 8 席/);
+  assert.match(await f2.cmd("开盘 中二 国际服 1 2 确认", ADMIN), /中二国际服已开盘 · 2 席/);
+});
+
+test("既有舞萌（maimai）竞猜旧版 SQLite 数据库无损迁移，保留盐值、原票、待确认码并支持新机种", async t => {
+  const dir = makeTempDir();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // Build a genuine legacy ('jp','intl') ballots.sqlite identical to the previous production schema
+  const folder = path.join(dir, ".champions-8th");
+  fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+  const dbPath = path.join(folder, "ballots.sqlite");
+  const legacySalt = randomBytes(32);
+  const voter1 = createHmac("sha256", legacySalt).update("legacy-u1").digest("hex");
+  const voter2 = createHmac("sha256", legacySalt).update("legacy-u2").digest("hex");
+
+  const jpSnapshot = {
+    players: makeJpJsonFixture().ranking.map(r => ({
+      rank: Number(r.rank),
+      name: r.userName,
+      key: `p${r.rank}:${r.userName}`,
+    })),
+    updated: REGISTRATION_END - 3600000,
+    stamp: "2026/12/21 07:00:00",
+  };
+  const intlSnapshot = {
+    players: makeIntlJsonFixture().ranking.map(r => ({
+      rank: Number(r.rank),
+      name: r.userName,
+      key: `p${r.rank}:${r.userName}`,
+    })),
+    updated: REGISTRATION_END - 3600000,
+    stamp: "2026/12/21 02:00:00",
+  };
+  const jpRoster = jpSnapshot.players.slice(0, 8).map(p => p.key);
+  const intlRoster = intlSnapshot.players.slice(0, 2).map(p => p.key);
+  const baseNow = REGISTRATION_END + 10000;
+
+  {
+    const db = new DatabaseSync(dbPath);
+    db.exec(`
+      CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL);
+      CREATE TABLE checks (id INTEGER PRIMARY KEY CHECK(id=1), slot INTEGER NOT NULL);
+      CREATE TABLE rounds (
+        region TEXT PRIMARY KEY CHECK(region IN ('jp','intl')),
+        snapshot TEXT, roster TEXT, closed INTEGER, winner TEXT,
+        CHECK(winner IS NULL OR closed IS NOT NULL)
+      );
+      INSERT INTO rounds(region) VALUES ('jp'),('intl');
+      CREATE TABLE votes (
+        region TEXT NOT NULL REFERENCES rounds(region), voter TEXT NOT NULL, player TEXT NOT NULL,
+        PRIMARY KEY(region, voter)
+      );
+      CREATE TABLE pending_votes (
+        region TEXT NOT NULL REFERENCES rounds(region), voter TEXT NOT NULL,
+        code TEXT NOT NULL UNIQUE, player TEXT NOT NULL, previous TEXT,
+        issued INTEGER NOT NULL, expires INTEGER NOT NULL,
+        PRIMARY KEY(region, voter)
+      );
+    `);
+    db.prepare("INSERT INTO settings VALUES (1, ?)").run(legacySalt);
+    db.prepare("INSERT INTO checks VALUES (1, ?)").run(3);
+    db.prepare("UPDATE rounds SET snapshot=?, roster=? WHERE region='jp'")
+      .run(JSON.stringify(jpSnapshot), JSON.stringify(jpRoster));
+    db.prepare("UPDATE rounds SET snapshot=?, roster=? WHERE region='intl'")
+      .run(JSON.stringify(intlSnapshot), JSON.stringify(intlRoster));
+    db.prepare("INSERT INTO votes VALUES ('jp', ?, ?)").run(voter1, jpRoster[0]);
+    db.prepare("INSERT INTO votes VALUES ('intl', ?, ?)").run(voter1, intlRoster[1]);
+    db.prepare("INSERT INTO pending_votes VALUES ('jp', ?, ?, ?, NULL, ?, ?)")
+      .run(voter2, "AABBCCDDEE", jpRoster[1], baseNow - 5000, baseNow + 60000);
+    db.close();
+  }
+
+  // Load new plugin directly on top of the legacy DB
+  const ctx = await createTestContext();
+  t.after(() => ctx.dispose());
+  const ongeki = makeOngekiJsonFixture();
+  await ctx.load(kopPlugin, {
+    outDir: dir,
+    now: () => baseNow,
+    fetchImpl: async url => {
+      if (String(url).includes("/ongeki/")) {
+        return { ok: true, status: 200, text: async () => JSON.stringify(ongeki) };
+      }
+      return { ok: false, status: 404, text: async () => "404" };
+    },
+  });
+
+  // 1) Legacy user still sees their existing maimai JP & INTL picks (salt & votes preserved)
+  const overview = (await ctx.command("/kop 竞猜", { userId: "legacy-u1" })).messages[0].text;
+  assert.match(overview, /日服 · 竞猜中 · 1 票\n你的选择 #1 ＤＡＩ/);
+  assert.match(overview, /国际服 · 竞猜中 · 1 票\n你的选择 #2 ＴＮＴ/);
+
+  // 2) Legacy pending confirmation code for voter2 still succeeds after migration
+  const confirmRes = (await ctx.command("/kop 竞猜 确认 日服 AABBCCDDEE", { userId: "legacy-u2" })).messages[0].text;
+  assert.match(confirmRes, /日服 · 投票成功 · #2 ◇はいく/);
+
+  // 3) New ONGEKI slot works on the migrated DB without touching maimai votes
+  const ogkOpen = (await ctx.command("/kop 竞猜 开盘 音击 1 2 3 4 5 6 7 8 确认", ADMIN)).messages[0].text;
+  assert.match(ogkOpen, /音击日服已开盘 · 8 席/);
+  const ogkVotePre = (await ctx.command("/kop 竞猜 音击 #1", { userId: "legacy-u1" })).messages[0].text;
+  const ogkVoteRes = (await ctx.command(`/kop 竞猜 ${confirmation(ogkVotePre)}`, { userId: "legacy-u1" })).messages[0].text;
+  assert.match(ogkVoteRes, /音击日服 · 投票成功 · #1 ぷーま/);
+
+  // 4) Verify SQLite schema integrity, preserved salt/checks, and all 5 slots present
+  const dbCheck = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const saltRow = dbCheck.prepare("SELECT salt FROM settings WHERE id=1").get();
+    assert.deepEqual(Buffer.from(saltRow.salt), legacySalt);
+    assert.equal(dbCheck.prepare("SELECT slot FROM checks WHERE id=1").get().slot, 3);
+    const regions = dbCheck.prepare("SELECT region FROM rounds ORDER BY region").all().map(r => r.region);
+    assert.deepEqual(regions, ["chunithm:intl", "chunithm:jp", "intl", "jp", "ongeki:jp"]);
+    assert.deepEqual(dbCheck.prepare("PRAGMA foreign_key_check").all(), []);
+    assert.equal(dbCheck.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
+  } finally {
+    dbCheck.close();
+  }
+});
+

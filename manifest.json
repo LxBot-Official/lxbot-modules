@@ -123,7 +123,7 @@
       }
     },
     "groups/atlas/plugins/kop8th": {
-      "version": "f6653817e8efe1b115d1459d4e77e436a36755d52adca72103de7b4ea2346330",
+      "version": "489daf3cac2538adeeb3512021d414603dda0514b55ea908fbd86e0454d5f653",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -135,19 +135,19 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "3f59a5ea0e39d5d153bc3717b6acb047ee94787bd3e479f15e18e87f8c4e67ce",
-        "version": "f6653817e8efe1b115d1459d4e77e436a36755d52adca72103de7b4ea2346330"
+        "revision": "dd5a11d7e6ea32e0faed803ed773ec463064ed92734e95e8971034445e38c3d4",
+        "version": "489daf3cac2538adeeb3512021d414603dda0514b55ea908fbd86e0454d5f653"
       },
       "files": {
-        "ballots.cjs": "d8cb41cdbdf64d9bcb816e62712bc0742c716f6e",
-        "fetcher.cjs": "ff66e14f6374bbba83edf30a570172ddddfa442a",
-        "finalists.cjs": "44465203beceff1d9bc1ece614863976191f6af5",
-        "main.cjs": "8ef25a23651e5a045471a489896dde97ecd3baf4",
+        "ballots.cjs": "0c7b629b76482d1191cf070f88339977738aca90",
+        "fetcher.cjs": "92e4da77fe64de36a462b734141ec2bbfaf20361",
+        "finalists.cjs": "2f5c746cc0cfedb7ed8dfc727d54c3be8640a1db",
+        "main.cjs": "5f5909f7abfd831fddae3d886d5f4761b88d71be",
         "plugin.json": "e55629ba2bbeaa3bf11fe982cd103f72f37fcd1d",
-        "predictions.cjs": "64626f4b1e5682cfbc8bafbc05369a50e898e2a5",
-        "renderer.cjs": "9d3a5896b91f3230cc7633d84959368c33934c98",
+        "predictions.cjs": "438daf47f0927e1e1fa31b1d8857c17280abbb61",
+        "renderer.cjs": "7aaad6cc147c1a7106a9af1621eba5db89ce26dc",
         "schedule.cjs": "c063bf951f96deebbc164f09dfb3d7f61d478d61",
-        "test.cjs": "c9a41d98180bafc56086df0f8ebdec722d531c83"
+        "test.cjs": "3bcfe6b0088dbed963d60eda7f97b1d1f3cb8c1d"
       }
     },
     "groups/atlas/plugins/music": {

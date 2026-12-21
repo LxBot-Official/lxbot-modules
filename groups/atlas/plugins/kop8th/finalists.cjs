@@ -3,13 +3,36 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { REGION_CONFIG } = require("./fetcher.cjs");
+const { GAME_CONFIG } = require("./fetcher.cjs");
 
-// Fixed official site only. The finals page was not published as of 2026-12-13.
-// Recognize the previous edition's finalist-card layout, never its actual data.
+// Fixed official site only. Recognize SEGA's finalist-card layout across all 3 games
+// (maimai DX, ONGEKI, CHUNITHM), never accepting old editions' data.
 const FINALS = "https://maimai.sega.jp/kop8th/final/";
 const ORIGIN = "https://maimai.sega.jp";
 const CHROME = "/opt/lxbot/artifacts/browser/chrome-linux64/chrome";
+
+const SLOT_FINALIST_RULES = {
+  jp: {
+    passingRank: GAME_CONFIG.maimai.regions.jp.passingRank,
+    photo: /^maimai(\d\d)\.[\w-]+\.(?:jpg|webp|png)$/,
+  },
+  intl: {
+    passingRank: GAME_CONFIG.maimai.regions.intl.passingRank,
+    photo: /^maimai-(?:int|itr)(\d\d)\.[\w-]+\.(?:jpg|webp|png)$/,
+  },
+  "ongeki:jp": {
+    passingRank: GAME_CONFIG.ongeki.regions.jp.passingRank,
+    photo: /^ongeki(\d\d)\.[\w-]+\.(?:jpg|webp|png)$/,
+  },
+  "chunithm:jp": {
+    passingRank: GAME_CONFIG.chunithm.regions.jp.passingRank,
+    photo: /^(?:chunithm|chuni)(\d\d)\.[\w-]+\.(?:jpg|webp|png)$/,
+  },
+  "chunithm:intl": {
+    passingRank: GAME_CONFIG.chunithm.regions.intl.passingRank,
+    photo: /^(?:chunithm|chuni)-(?:int|itr)(\d\d)\.[\w-]+\.(?:jpg|webp|png)$/,
+  },
+};
 
 async function readFinalists() {
   const { chromium } = require("patchright-core");
@@ -55,40 +78,80 @@ async function readFinalists() {
   }
 }
 
-function verifiedRanks(page, region, snapshot) {
-  if (!snapshot || page?.location !== FINALS || !/KING of Performai The 8th\b/i.test(page.title) ||
+function extractVerifiedFinalists(page, slot) {
+  const rule = SLOT_FINALIST_RULES[slot];
+  if (!rule || page?.location !== FINALS || !/KING of Performai The 8th\b/i.test(page.title) ||
       page.heading !== "ファイナリスト" || !Array.isArray(page.groups)) return null;
-  const photo = region === "jp" ? /^maimai(\d\d)\.[\w-]+\.(?:jpg|webp|png)$/ :
-    /^maimai-(?:int|itr)(\d\d)\.[\w-]+\.(?:jpg|webp|png)$/;
   const prefix = `${ORIGIN}/kop8th/_nuxt/`;
-  const groups = page.groups.filter(rows => rows.some(p => p.photo?.startsWith(prefix) && photo.test(p.photo.slice(prefix.length))));
-  if (groups.length !== 1 || groups[0].length !== REGION_CONFIG[region].passingRank) return null;
-  const ranks = [];
+  const groups = page.groups.filter(rows =>
+    Array.isArray(rows) && rows.some(p => p.photo?.startsWith(prefix) && rule.photo.test(p.photo.slice(prefix.length))),
+  );
+  if (groups.length !== 1 || groups[0].length !== rule.passingRank) return null;
+  const finalists = [];
   const names = new Set();
   for (const player of groups[0]) {
-    const index = ranks.length + 1;
-    if (!player.name || !player.photo?.startsWith(prefix) ||
-        Number(photo.exec(player.photo.slice(prefix.length))?.[1]) !== index || player.rank !== `予選${index}位`) return null;
-    const name = player.name.normalize("NFKC").trim();
-    const matches = snapshot.players.filter(p => p.name.normalize("NFKC").trim() === name);
-    if (names.has(name) || matches.length !== 1 || matches[0].rank !== index) return null;
-    names.add(name);
-    ranks.push(String(index));
+    const index = finalists.length + 1;
+    const rawName = String(player?.name ?? "").trim();
+    if (!rawName || rawName.length > 80 || /[\p{Cc}\u202A-\u202E\u2066-\u2069]/u.test(rawName)) return null;
+    if (!player.photo?.startsWith(prefix) ||
+        Number(rule.photo.exec(player.photo.slice(prefix.length))?.[1]) !== index ||
+        player.rank !== `予選${index}位`) return null;
+    const normalizedName = rawName.normalize("NFKC").trim();
+    if (!normalizedName || names.has(normalizedName)) return null;
+    names.add(normalizedName);
+    finalists.push({ rank: index, name: rawName, normalizedName });
+  }
+  return finalists;
+}
+
+function verifiedRanks(page, slot, snapshot) {
+  if (!snapshot || !Array.isArray(snapshot.players)) return null;
+  const finalists = extractVerifiedFinalists(page, slot);
+  if (!finalists) return null;
+  const ranks = [];
+  for (const player of finalists) {
+    const matches = snapshot.players.filter(p => p.name.normalize("NFKC").trim() === player.normalizedName);
+    if (matches.length !== 1 || matches[0].rank !== player.rank) return null;
+    ranks.push(String(player.rank));
   }
   return ranks;
 }
 
+/**
+ * Derive an official snapshot directly from SEGA's verified /kop8th/final/ page
+ * (used when CHUNITHM has no public pre-qualifying ranking page on SEGA's site yet,
+ * once SEGA publishes the official 8th-edition finalist cards).
+ */
+function finalistSnapshotFromPage(page, slot) {
+  const finalists = extractVerifiedFinalists(page, slot);
+  if (!finalists) return null;
+  return {
+    players: finalists.map(p => ({ rank: p.rank, name: p.name, key: `p${p.rank}:${p.name}` })),
+    updated: null,
+    stamp: "",
+    source: "finalist-page",
+  };
+}
+
 // Only one browser job per conversation at a time; cache failed checks briefly.
-function cachedReader(load = readFinalists) {
+function cachedReader(load = readFinalists, now = Date.now) {
   let pending;
   let expires = 0;
   return () => {
-    if (!pending || Date.now() >= expires) {
-      expires = Date.now() + 2 * 60 * 1000;
+    const time = now();
+    if (!pending || time >= expires) {
+      expires = time + 2 * 60 * 1000;
       pending = Promise.resolve().then(load).catch(() => null);
     }
     return pending;
   };
 }
 
-module.exports = { readFinalists, verifiedRanks, cachedReader };
+module.exports = {
+  SLOT_FINALIST_RULES,
+  readFinalists,
+  extractVerifiedFinalists,
+  verifiedRanks,
+  finalistSnapshotFromPage,
+  cachedReader,
+};
