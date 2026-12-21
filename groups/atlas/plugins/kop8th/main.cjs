@@ -1,7 +1,7 @@
 "use strict";
 
 const { h } = require("@lxbot/plugin-sdk");
-const { createPredictions, CLOSE_HELP, CONFIRM_HELP } = require("./predictions.cjs");
+const { createPredictions, QUALIFYING_END, REGISTRATION_END, CLOSE_HELP, CONFIRM_HELP } = require("./predictions.cjs");
 const {
   REGION_CONFIG,
   GAME_CONFIG,
@@ -20,8 +20,10 @@ const {
   DEFAULT_OUT_DIR,
   MAX_KEPT_FILES,
   buildRankingSvg,
+  buildChunithmNoticeSvg,
   cleanupOldImages,
   renderRankingPng,
+  renderChunithmNoticePng,
 } = require("./renderer.cjs");
 
 const MIN_LIMIT = 1;
@@ -48,17 +50,16 @@ const GAME_ALIASES = {
 
 const USAGE_TEXT = [
   "🏆 KOP 8th 舞萌/音击/中二预选榜与冠军竞猜",
-  "/kop — 舞萌 DX 预选榜（日服前 10 + 国际服前 2，默认）",
-  "/kop -j <N> -i <N> — 指定舞萌日服/国际服显示人数（1~20）",
-  "/kop ogk [人数] — 音击 ONGEKI 预选榜（仅日服，默认前 10，1~20）",
-  "  同义词：ogk / ongeki / 音击（支持 -n / -j 指定人数）",
-  "/kop chuni [日服|国际服] [-j N] [-i N] — 中二 CHUNITHM 预选榜",
-  "  同义词：chuni / chunithm / 中二（日服前 8 晋级，国际服前 2 晋级）",
-  "  ※ 官网未公开免登录中二排名页时将显示官方状态与 CHUNITHM-NET 入口",
-  "/kop 竞猜 — 查看舞萌冠军竞猜规则、票数与自己的选择",
-  "/kop 竞猜 名单 — 查看日服与国际服名单",
-  "/kop 竞猜 核验 — 从官网核对正式入选名单",
-  "/kop 竞猜 日服 #1 或 /kop 竞猜 国际服 选手名",
+  "【预选榜】",
+  "/kop [-j N] [-i N] — 舞萌 DX（默认日服 10 + 国际服 2）",
+  "/kop ogk [人数] — 音击 ONGEKI（仅日服，同义词：音击）",
+  "/kop chuni [日服|国际服] — 中二 CHUNITHM（同义词：中二）",
+  "【冠军竞猜】",
+  "/kop 竞猜 [音击|中二] — 查看规则、票数与自己的选择",
+  "/kop 竞猜 名单 [音击|中二] — 查看各服候选名单",
+  "/kop 竞猜 核验 [舞萌|音击|中二] — 核对官网正式名单",
+  "/kop 竞猜 日服 #1 / 国际服 选手名",
+  "/kop 竞猜 音击 #1 / 中二 日服 #1 / 中二 国际服 #1",
   "/kop 竞猜 确认 服名 确认码",
   CONFIRM_HELP,
   CLOSE_HELP,
@@ -257,26 +258,25 @@ function parseCommandParams(options = {}, args = []) {
   };
 }
 
-function buildChunithmUnpublishedNotice(regions) {
+function buildChunithmUnpublishedNotice(regions = ["jp", "intl"], nowMs = Date.now()) {
   const showJp = regions.includes("jp");
   const showIntl = regions.includes("intl");
+  const qualifyingEnded = nowMs >= QUALIFYING_END;
   const lines = [
     "🏆 KOP 8th · CHUNITHM（中二节奏）预选榜状态",
-    "SEGA 官网目前尚未公开免登录的 CHUNITHM 预选排名页（官网实时排名页仅开放了舞萌 DX 与音击 ONGEKI）。",
-    "• 线上预选期间：2026/12/4 07:00 ~ 2026/12/20 23:59 (JST)（LCQ 已取消）",
-    "• 计分规则：课题 Course ① + ②（MASTER 共 6 曲）合计分数，同分按达成时间先后排名",
+    qualifyingEnded
+      ? "线上预选已于 12/20 23:59 JST 结束，SEGA 官网暂未公开免登录最终排名页。"
+      : "线上预选进行中（至 12/20 23:59 JST），SEGA 官网暂未公开免登录排名页。",
+    "• 课题 Course ①+② MASTER 共 6 曲（满分 6,060,000），同分先达者优先；LCQ 已取消",
   ];
   if (showJp) {
-    lines.push("• 日服分区：上位前 8 名晋级决赛（榜单上限 150 名）");
-    lines.push(`  需登录日服 CHUNITHM-NET 查看：${GAME_CONFIG.chunithm.regions.jp.netUrl}`);
-    lines.push(`  官网说明：${GAME_CONFIG.chunithm.regions.jp.infoUrl}`);
+    const jpExtra = nowMs < REGISTRATION_END ? "，决赛确认表单至 12/21 23:59 JST" : "";
+    lines.push(`• 日服前 8 晋级（榜上限 150${jpExtra}），需登录日服 CHUNITHM-NET 查看`);
   }
   if (showIntl) {
-    lines.push("• 国际服分区：上位前 2 名晋级决赛（榜单上限 50 名）");
-    lines.push(`  需登录国际服 CHUNITHM-NET 查看：${GAME_CONFIG.chunithm.regions.intl.netUrl}`);
-    lines.push(`  官网说明：${GAME_CONFIG.chunithm.regions.intl.infoUrl}`);
+    lines.push("• 国际服前 2 晋级（榜上限 50），需经国际服官网（chunithm.sega.com）登录后查看");
   }
-  lines.push("待 SEGA 官网后续公开最终排名页（/kop8th/chunithm/ranking/）后，本指令将自动拉取并渲染榜单。");
+  lines.push("待 SEGA 官网公开最终榜或决赛名单后，/kop chuni 与 /kop 竞猜 中二 将自动拉取。");
   return lines.join("\n");
 }
 
@@ -285,8 +285,9 @@ function apply(ctx, config = {}) {
   const fetchImpl = config.fetchImpl || globalThis.fetch;
   const timeoutMs = config.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const outDir = config.outDir || DEFAULT_OUT_DIR;
+  const nowFn = config.now || Date.now;
   const predictions = createPredictions({
-    ctx, logger, outDir, fetchImpl, timeoutMs, now: config.now, loadFinalists: config.loadFinalists,
+    ctx, logger, outDir, fetchImpl, timeoutMs, now: nowFn, loadFinalists: config.loadFinalists,
   });
 
   async function runRankingQuery(parsed, signal) {
@@ -308,6 +309,7 @@ function apply(ctx, config = {}) {
         h.image(rendered.outputPath, "KOP 8th ONGEKI 预选榜"),
         h.button("舞萌 DX", "switch", { payload: { game: "maimai" } }),
         h.button("中二 CHUNITHM", "switch", { payload: { game: "chunithm" } }),
+        h.button("音击竞猜", "guess", { payload: { game: "ongeki" } }),
       ];
     }
 
@@ -325,10 +327,25 @@ function apply(ctx, config = {}) {
       if (allFailed) {
         const allUnpublished = activeSections.every((s) => s.errorCode === "UNPUBLISHED");
         if (allUnpublished) {
+          const rendered = await renderChunithmNoticePng(
+            { regions: parsed.regions, now: nowFn() },
+            { outDir },
+          );
+          const links = [];
+          if (parsed.regions.includes("jp")) {
+            links.push(h.link("日服官网", GAME_CONFIG.chunithm.regions.jp.infoUrl, { newRow: true }));
+          }
+          if (parsed.regions.includes("intl")) {
+            links.push(h.link("国际服官网", GAME_CONFIG.chunithm.regions.intl.infoUrl, {
+              newRow: links.length === 0,
+            }));
+          }
           return [
-            h.text(buildChunithmUnpublishedNotice(parsed.regions)),
-            h.button("查看舞萌榜", "switch", { payload: { game: "maimai" } }),
-            h.button("查看音击榜", "switch", { payload: { game: "ongeki" } }),
+            h.image(rendered.outputPath, "KOP 8th CHUNITHM 预选榜状态"),
+            h.button("舞萌 DX", "switch", { payload: { game: "maimai" } }),
+            h.button("音击 ONGEKI", "switch", { payload: { game: "ongeki" } }),
+            h.button("中二竞猜", "guess", { payload: { game: "chunithm" } }),
+            ...links,
           ];
         }
         const details = activeSections.map((s) => `• ${s.label}：${s.error}`);
@@ -342,10 +359,11 @@ function apply(ctx, config = {}) {
         h.image(rendered.outputPath, "KOP 8th CHUNITHM 预选榜"),
         h.button("舞萌 DX", "switch", { payload: { game: "maimai" } }),
         h.button("音击 ONGEKI", "switch", { payload: { game: "ongeki" } }),
+        h.button("中二竞猜", "guess", { payload: { game: "chunithm" } }),
       ];
     }
 
-    // Default: maimai DX (keep exact legacy response shape: single h.image for backward compatibility)
+    // Default: maimai DX
     const rankings = await fetchAllRankings({
       jpLimit: parsed.jpLimit,
       intlLimit: parsed.intlLimit,
@@ -367,13 +385,23 @@ function apply(ctx, config = {}) {
       h.image(rendered.outputPath, "KOP 8th maimai DX 预选榜"),
       h.button("音击 ONGEKI", "switch", { payload: { game: "ongeki" } }),
       h.button("中二 CHUNITHM", "switch", { payload: { game: "chunithm" } }),
+      h.button("舞萌竞猜", "guess", { payload: { game: "maimai" } }),
     ];
   }
 
   ctx.on("button", async (event, session) => {
-    if (event.id !== "switch") return;
     const game = event.payload && event.payload.game;
     if (!["maimai", "ongeki", "chunithm"].includes(game)) return;
+    if (event.id === "guess") {
+      await predictions.start();
+      try {
+        return await predictions.command(session, game === "maimai" ? [] : [game]);
+      } catch (err) {
+        logger.error("KOP 8th prediction button failed:", err?.code || err);
+        return "暂时无法读写竞猜数据，请稍后用 /kop 竞猜 查看状态。";
+      }
+    }
+    if (event.id !== "switch") return;
     const parsed = parseCommandParams({}, game === "maimai" ? [] : [game]);
     if (!parsed.ok || parsed.help) return;
     try {
@@ -406,14 +434,19 @@ function apply(ctx, config = {}) {
     .example("/kop chuni")
     .example("/kop -j 15 -i 5")
     .example("/kop 竞猜 名单")
+    .example("/kop 竞猜 音击")
+    .example("/kop 竞猜 中二")
     .action(async ({ session, options, args }) => {
       await predictions.start();
-      if (args[0] === "竞猜") {
+      const leadingGameForGuess =
+        args.length >= 2 && args[1] === "竞猜" ? resolveGameToken(args[0]) : null;
+      if (args[0] === "竞猜" || leadingGameForGuess) {
         if (options.help || options.jp !== undefined || options.intl !== undefined || options.count !== undefined) {
           return USAGE_TEXT;
         }
+        const predArgs = leadingGameForGuess ? [args[0], ...args.slice(2)] : args.slice(1);
         try {
-          return await predictions.command(session, args.slice(1));
+          return await predictions.command(session, predArgs);
         } catch (error) {
           logger.error("KOP 8th prediction failed", error?.code || "unknown");
           return "暂时无法读写竞猜数据，请稍后用 /kop 竞猜 查看状态。";
@@ -458,6 +491,8 @@ module.exports = {
   fetchOngekiRanking,
   fetchChunithmRankings,
   buildRankingSvg,
+  buildChunithmNoticeSvg,
   cleanupOldImages,
   renderRankingPng,
+  renderChunithmNoticePng,
 };

@@ -89,7 +89,7 @@ const GAME_CONFIG = {
         subLabel: null,
         pageUrl: "https://maimai.sega.com/kop8th/chunithm_itr_en/ranking/",
         infoUrl: "https://maimai.sega.com/kop8th/chunithm_itr_en/",
-        netUrl: "https://chunithm-net-eng.com/mobile/",
+        netUrl: "https://chunithm.sega.com/",
         jsonUrls: [
           "https://maimai.sega.jp/kop8th/json/chunithm_itr/chunithm_ranking.json",
         ],

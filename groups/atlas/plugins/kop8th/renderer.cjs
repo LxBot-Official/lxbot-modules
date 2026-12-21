@@ -20,6 +20,8 @@ const FONT_JP = "Noto Sans CJK JP, Noto Sans CJK SC, DejaVu Sans, sans-serif";
 
 const CANVAS_WIDTH = 960;
 const HEIGHT = { header: 202, section: 108, row: 88, line: 62, gap: 30, inset: 18, footer: 86 };
+const CHUNI_QUALIFYING_END_MS = Date.parse("2026-12-21T00:00:00+09:00");
+const CHUNI_REGISTRATION_END_MS = Date.parse("2026-12-22T00:00:00+09:00");
 const GOLD = "#c7b369";
 const CYAN = "#44cbfa";
 const INK = "#14110d";
@@ -34,7 +36,7 @@ const GAME_THEMES = {
     tileKey: "mosaic",
     tileW: 280,
     tileH: 251,
-    footerTip: "/kop -j 日服人数 -i 国际服人数　 · 　/kop 竞猜",
+    footerTip: "/kop [-j|-i 人数] · /kop 竞猜",
     retryTip: "请稍后重新发送 /kop 刷新",
     logo: {
       jp: { key: "japan", x: 69, dy: 9, w: 151, h: 88 },
@@ -48,7 +50,7 @@ const GAME_THEMES = {
     tileKey: "ongeki-bg",
     tileW: 241,
     tileH: 260,
-    footerTip: "/kop ogk [人数]　 · 　/kop 切换舞萌榜",
+    footerTip: "/kop ogk [人数] · /kop 竞猜 音击",
     retryTip: "请稍后重新发送 /kop ogk 刷新",
     logo: {
       jp: { key: "ongeki", x: 58, dy: 13, w: 162, h: 85 },
@@ -61,7 +63,7 @@ const GAME_THEMES = {
     tileKey: "chuni-bg",
     tileW: 171,
     tileH: 230,
-    footerTip: "/kop chuni [-j 日服] [-i 国际服]",
+    footerTip: "/kop chuni [日服|国际服] · /kop 竞猜 中二",
     retryTip: "请稍后重新发送 /kop chuni 刷新",
     logo: {
       jp: { key: "chuni-jp", x: 56, dy: 18, w: 176, h: 76 },
@@ -292,9 +294,12 @@ function renderSection(section, top, theme) {
   let y = top + HEIGHT.section;
   if (section.error) {
     const error = preparePlayerName(String(section.error), 797, 25);
+    const subTip = section.errorCode === "UNPUBLISHED"
+      ? "待 SEGA 官网公开该分区排名页后将自动显示"
+      : theme.retryTip;
     parts.push(`<rect x="54" y="${y}" width="852" height="104" fill="#2d211e" stroke="#ff9974" stroke-width="2"/>`,
       text(80, y + 42, error.text, error.fontSize, "#ffb79d"),
-      text(80, y + 80, theme.retryTip, 23, "#ede7d7", "start", FONT_UI, 400));
+      text(80, y + 80, subTip, 23, "#ede7d7", "start", FONT_UI, 400));
     y += 104;
   } else {
     const index = rows.findIndex(r => r.rank === section.passingRank);
@@ -381,6 +386,126 @@ function buildRankingSvg(data) {
   </svg>`;
 }
 
+function renderChuniRegionNoticeCard(region, top, nowMs) {
+  const theme = GAME_THEMES.chunithm;
+  const isIntl = region === "intl";
+  const logoSpec = theme.logo[isIntl ? "intl" : "jp"];
+  const logoSvg = logoSpec && art[logoSpec.key]
+    ? image(logoSpec.key, logoSpec.x, top + logoSpec.dy, logoSpec.w, logoSpec.h)
+    : `<rect x="58" y="${top + 24}" width="172" height="60" rx="12" fill="#1e1c18" stroke="${theme.accent}" stroke-width="2"/>` +
+      text(144, top + 64, theme.title, 24, theme.accent, "middle", FONT_JP);
+  const regionText = isIntl ? "国际服" : "日服";
+  const tagX = isIntl ? 376 : 339;
+  const tagText = isIntl ? "TOP 2 晋级" : "TOP 8 晋级";
+
+  const rows = isIntl
+    ? [
+        { text: "晋级规则　上位前 2 名晋级决赛（榜单上限 50 名）", fill: CREAM, size: 23, weight: 700 },
+        { text: "查分入口　经国际服官网（chunithm.sega.com）Aime 登录后查看", fill: "#e5e0d0", size: 22, weight: 500 },
+        { text: "预选赛程　2026/12/4 07:00 ~ 12/20 23:59 JST（报名 12/19 截止）", fill: "#d2cbb8", size: 22, weight: 500 },
+      ]
+    : [
+        { text: "晋级规则　上位前 8 名晋级全国决赛（榜单上限 150 名，LCQ 已取消）", fill: CREAM, size: 23, weight: 700 },
+        { text: "查分入口　登录日服 CHUNITHM-NET（new.chunithm-net.com）", fill: "#e5e0d0", size: 22, weight: 500 },
+        {
+          text: nowMs < CHUNI_REGISTRATION_END_MS
+            ? "决赛确认　日服全国决赛确认表单截止 2026/12/21 23:59 JST"
+            : "官方状态　决赛报名已截止，待 SEGA 官网公布最终榜与决赛名单",
+          fill: "#d2cbb8",
+          size: 22,
+          weight: 500,
+        },
+      ];
+
+  const boxY = top + HEIGHT.section;
+  const boxH = 148;
+  const height = HEIGHT.section + boxH + HEIGHT.inset;
+
+  const rowSvg = rows.map((row, idx) =>
+    text(78, boxY + 42 + idx * 41, row.text, row.size, row.fill, "start", FONT_UI, row.weight),
+  ).join("\n      ");
+
+  return {
+    height,
+    svg: `<rect x="31" y="${top + 8}" width="898" height="${height}" rx="24" fill="#000" opacity=".38"/>
+      <rect x="31" y="${top}" width="898" height="${height}" rx="24" fill="${INK}" stroke="${GOLD}" stroke-width="5"/>
+      ${logoSvg}
+      ${text(251, top + 70, regionText, 35)}
+      <path d="M${tagX} ${top + 35}h154l-9 44h-154Z" fill="${GOLD}"/>
+      ${text(tagX + 72, top + 66, tagText, 23, INK, "middle", FONT_UI)}
+      ${text(903, top + 67, "官网暂未公开", 24, theme.accent, "end", FONT_UI, 600)}
+      <rect x="54" y="${boxY}" width="852" height="${boxH}" rx="12" fill="#1c1915" stroke="${theme.border}" stroke-width="1.8"/>
+      ${rowSvg}`,
+  };
+}
+
+function buildChunithmNoticeSvg(options = {}) {
+  const theme = GAME_THEMES.chunithm;
+  const regions = Array.isArray(options.regions) && options.regions.length
+    ? options.regions.filter((r) => r === "jp" || r === "intl")
+    : ["jp", "intl"];
+  const activeRegions = regions.length ? regions : ["jp", "intl"];
+  const nowMs = Number.isFinite(options.now) ? options.now : Date.now();
+  const qualifyingEnded = nowMs >= CHUNI_QUALIFYING_END_MS;
+
+  const badgeText = qualifyingEnded ? "待公布最终榜" : "预选进行中";
+  const statusHeadline = qualifyingEnded
+    ? "线上预选已于 12/20 23:59 JST 结束 · 待官网公布最终榜"
+    : "线上预选进行中（至 12/20 23:59 JST）· 官网暂未开放实时榜";
+  const statusDetail = "官网目前仅公开舞萌与音击免登录榜，中二预选榜须登录 CHUNITHM-NET 查看";
+
+  const blocks = [];
+  let currentY = HEIGHT.header;
+
+  // Top status banner
+  const bannerH = 132;
+  blocks.push(`<rect x="31" y="${currentY + 8}" width="898" height="${bannerH}" rx="22" fill="#000" opacity=".38"/>
+    <rect x="31" y="${currentY}" width="898" height="${bannerH}" rx="22" fill="${INK}" stroke="${GOLD}" stroke-width="4"/>
+    <rect x="56" y="${currentY + 24}" width="8" height="84" rx="4" fill="${theme.accent}"/>
+    ${text(82, currentY + 58, statusHeadline, 26, theme.accent, "start", FONT_UI, 700)}
+    ${text(82, currentY + 98, statusDetail, 21, "#e5e0d0", "start", FONT_UI, 500)}`);
+  currentY += bannerH;
+
+  // Region status cards
+  for (const region of activeRegions) {
+    currentY += HEIGHT.gap;
+    const card = renderChuniRegionNoticeCard(region, currentY, nowMs);
+    blocks.push(card.svg);
+    currentY += card.height;
+  }
+
+  // Compact rules & auto-sync bar
+  currentY += 24;
+  const rulesH = 108;
+  blocks.push(`<rect x="31" y="${currentY + 6}" width="898" height="${rulesH}" rx="20" fill="#000" opacity=".32"/>
+    <rect x="31" y="${currentY}" width="898" height="${rulesH}" rx="20" fill="#191713" stroke="${GOLD}" stroke-width="3"/>
+    ${text(60, currentY + 43, "计分规则　课题 Course ①+② MASTER 共 6 曲（满分 6,060,000），同分先达者优先", 21, "#e5e0d0", "start", FONT_UI, 600)}
+    ${text(60, currentY + 82, "自动同步　官网公布最终榜或决赛名单后，/kop chuni 与 /kop 竞猜 中二 将自动拉取", 21, "#cfc8b6", "start", FONT_UI, 500)}`);
+  currentY += rulesH;
+
+  const footer = currentY;
+  const height = footer + HEIGHT.footer;
+  const tileKey = art[theme.tileKey] ? theme.tileKey : "mosaic";
+  const tileW = tileKey === theme.tileKey ? theme.tileW : 280;
+  const tileH = tileKey === theme.tileKey ? theme.tileH : 251;
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${CANVAS_WIDTH}" height="${height}" viewBox="0 0 ${CANVAS_WIDTH} ${height}">
+    <defs>
+      <pattern id="tiles" width="${tileW}" height="${tileH}" patternUnits="userSpaceOnUse">${image(tileKey, 0, 0, tileW, tileH)}</pattern>
+      <pattern id="dots" width="7" height="7" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#575350" opacity=".52"/></pattern>
+    </defs>
+    <rect width="960" height="${height}" fill="#091126"/>
+    ${image("sky", 0, 110, 960, height - 110, true)}
+    ${header(badgeText, theme)}
+    ${blocks.join("\n    ")}
+    <rect x="31" y="${footer + 21}" width="898" height="51" rx="26" fill="#222" stroke="${GOLD}" stroke-width="2"/>
+    ${star(64, footer + 47, 13)}
+    ${text(91, footer + 55, "数据源　SEGA 官方公告", 22, "#e1d7b8")}
+    ${text(862, footer + 55, theme.footerTip, 22, CREAM, "end")}
+    ${star(897, footer + 47, 12)}
+  </svg>`;
+}
+
 function cleanupOldImages(outDir, keepCount = MAX_KEPT_FILES) {
   try {
     const entries = fs.readdirSync(outDir, { withFileTypes: true });
@@ -412,11 +537,10 @@ function cleanupOldImages(outDir, keepCount = MAX_KEPT_FILES) {
   }
 }
 
-async function renderRankingPng(data, options = {}) {
+async function renderSvgToPng(svg, options = {}) {
   const outDir = options.outDir || DEFAULT_OUT_DIR;
   fs.mkdirSync(outDir, { recursive: true });
 
-  const svg = buildRankingSvg(data);
   const outputPath =
     options.outputPath ||
     path.join(
@@ -441,6 +565,16 @@ async function renderRankingPng(data, options = {}) {
   };
 }
 
+async function renderRankingPng(data, options = {}) {
+  const svg = buildRankingSvg(data);
+  return renderSvgToPng(svg, options);
+}
+
+async function renderChunithmNoticePng(noticeOptions = {}, options = {}) {
+  const svg = buildChunithmNoticeSvg(noticeOptions);
+  return renderSvgToPng(svg, options);
+}
+
 module.exports = {
   DEFAULT_OUT_DIR,
   MAX_KEPT_FILES,
@@ -450,6 +584,8 @@ module.exports = {
   preparePlayerName,
   formatSectionUpdateTime,
   buildRankingSvg,
+  buildChunithmNoticeSvg,
   cleanupOldImages,
   renderRankingPng,
+  renderChunithmNoticePng,
 };
