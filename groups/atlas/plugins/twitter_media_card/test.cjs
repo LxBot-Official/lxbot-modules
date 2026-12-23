@@ -8,6 +8,10 @@ const { createTestContext } = require('@lxbot/plugin-sdk');
 const twitterPlugin = require('./main.cjs');
 const {
   generateCard,
+  loadIgnoreConfig,
+  shouldIgnoreSender,
+  DEFAULT_IGNORE_CONFIG_PATH,
+  DEFAULT_IGNORED_NAMES,
   resolveUrl,
   extractTweetUrl,
   formatCount,
@@ -1408,4 +1412,123 @@ test('render_card passes valid ISO 8601 now to outer, quoted, and split posts so
     now: new Date().toISOString(),
     quote: { ...historicalNoNow.quote, now: new Date().toISOString() }
   });
+});
+
+test('middleware ignores default ignored sender name and local ignore.json userIds/names without affecting other users', async t => {
+  const workDir = temporaryCache(t);
+  const outDir = path.join(workDir, 'out');
+  const ignorePath = path.join(workDir, 'ignore.json');
+
+  assert.equal(DEFAULT_IGNORE_CONFIG_PATH, '/workspace/twitter_media_card/ignore.json');
+  assert.deepEqual(DEFAULT_IGNORED_NAMES, ['真白']);
+
+  // Missing ignore.json gracefully returns empty lists and does not throw
+  assert.deepEqual(loadIgnoreConfig(ignorePath), { userIds: [], names: [] });
+  assert.equal(
+    shouldIgnoreSender({ userId: 'u-default', username: '真白' }, { ignoreConfigPath: ignorePath }),
+    true
+  );
+  // Exact match only: partial match must not be ignored
+  assert.equal(
+    shouldIgnoreSender({ userId: 'u-partial', username: '真白的朋友' }, { ignoreConfigPath: ignorePath }),
+    false
+  );
+  // Also checks nickname / memberNickname / author fields when provided
+  assert.equal(
+    shouldIgnoreSender({ userId: 'u-nick', sender: { displayName: '普通群友', memberNickname: '真白' } }, { ignoreConfigPath: ignorePath }),
+    true
+  );
+
+  // Malformed ignore.json fails safe without breaking normal senders
+  fs.writeFileSync(ignorePath, '{not-valid-json', 'utf8');
+  assert.deepEqual(loadIgnoreConfig(ignorePath), { userIds: [], names: [] });
+
+  // Valid ignore.json with synthetic userId and extra name
+  fs.writeFileSync(
+    ignorePath,
+    JSON.stringify({
+      userIds: ['SYNTHETIC_IGNORED_UID_001'],
+      names: ['额外跳过者']
+    }),
+    'utf8'
+  );
+
+  let apiCalls = 0;
+  const harness = await createTestContext();
+  t.after(() => harness.dispose());
+  await harness.load(twitterPlugin, {
+    cacheDir: workDir,
+    outDir,
+    ignoreConfigPath: ignorePath,
+    requestJson: async url => {
+      if (new URL(url).hostname === 'cdn.syndication.twimg.com') return {};
+      apiCalls += 1;
+      return {
+        code: 200,
+        message: 'OK',
+        tweet: {
+          id: '4000000000000000001',
+          text: '普通群友发来的推文',
+          lang: 'zh',
+          author: { name: 'Tester', screen_name: 'tester' }
+        }
+      };
+    },
+    requestBuffer: async () => png
+  });
+
+  const tweetUrl = 'https://x.com/tester/status/4000000000000000001';
+
+  // 1. Default ignored sender name ("真白") - standalone URL, native share, and mixed text all pass through untouched
+  for (const [label, input, overrides] of [
+    ['default name standalone', tweetUrl, { userId: 'u-normal-1', username: '真白' }],
+    ['default name nativeShare', `[卡片消息]\njump_url: ${tweetUrl}`, { userId: 'u-normal-2', username: '真白', nativeShare: true }],
+    ['default name mixed text', `看这个 ${tweetUrl} 哈哈`, { sender: { userId: 'u-normal-3', displayName: '真白' } }],
+    ['ignore.json userId with renamed nickname', tweetUrl, { userId: 'SYNTHETIC_IGNORED_UID_001', username: '已改名的新昵称' }],
+    ['ignore.json extra name', tweetUrl, { userId: 'u-normal-4', username: '额外跳过者' }]
+  ]) {
+    const res = await harness.message(input, overrides);
+    assert.equal(res.consumed, false, label);
+    assert.equal(res.passthrough, true, label);
+    assert.equal(res.backgroundCount, 0, label);
+    assert.equal(res.messages.length, 0, label);
+  }
+  assert.equal(apiCalls, 0, 'ignored senders must never trigger upstream tweet fetches');
+
+  // 2. Normal group member (including partial name match) still triggers card parsing normally
+  const normalRes = await harness.message(tweetUrl, {
+    userId: 'u-other-999',
+    username: '普通群友'
+  });
+  assert.equal(normalRes.consumed, true);
+  assert.equal(normalRes.passthrough, false);
+  assert.equal(normalRes.messages.length, 1);
+  assert.equal(normalRes.messages[0].elements[0].type, 'image');
+  assert.equal(apiCalls, 1);
+
+  const partialNameRes = await harness.message(tweetUrl, {
+    userId: 'u-other-998',
+    username: '真白二号'
+  });
+  assert.equal(partialNameRes.consumed, true);
+  assert.equal(partialNameRes.messages.length, 1);
+  assert.equal(apiCalls, 2);
+
+  // 3. Dynamically updating ignore.json takes effect immediately without plugin reload
+  fs.writeFileSync(
+    ignorePath,
+    JSON.stringify({
+      userIds: ['SYNTHETIC_IGNORED_UID_001', 'u-other-999'],
+      names: []
+    }),
+    'utf8'
+  );
+  const newlyIgnored = await harness.message(tweetUrl, {
+    userId: 'u-other-999',
+    username: '普通群友'
+  });
+  assert.equal(newlyIgnored.passthrough, true);
+  assert.equal(newlyIgnored.backgroundCount, 0);
+  assert.equal(newlyIgnored.messages.length, 0);
+  assert.equal(apiCalls, 2);
 });

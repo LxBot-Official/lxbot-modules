@@ -256,20 +256,17 @@
       }
     },
     "groups/atlas/plugins/twitter_media_card": {
-      "version": "a22638cdab14ecbda23af28e25717444c3c5e2bc3a3f8e84e8d58d0adb7f902b",
+      "version": "b8ad7d15553eb511b720f20f26586d9c528c0313b3d25c873bd43e99a7aabec2",
       "release": {
         "source": "standalone",
-        "revision": "70a454ed1f077a18b5713da92d49b24148330dd563bb607459055b5a70c90f58",
-        "version": "a22638cdab14ecbda23af28e25717444c3c5e2bc3a3f8e84e8d58d0adb7f902b",
-        "separate": [
-          "test.cjs"
-        ]
+        "revision": "b9ea908343a55ea62e9a90707902c3cb19373b83f18046a0a42b73e4fb4499b6",
+        "version": "b8ad7d15553eb511b720f20f26586d9c528c0313b3d25c873bd43e99a7aabec2"
       },
       "files": {
-        "main.cjs": "d5f7acc63768d174f28ec19ce6511628eb6a84bd",
+        "main.cjs": "05c04fe698be477af4f5c4c30d3e4f4e0037a6c6",
         "plugin.json": "fdb5b1a6bdd73e1968b8519f4f156db694527e71",
         "render_card.js": "a84114703dd2d277604829eb84e66ba7af6a38dd",
-        "test.cjs": "2ba7b0ec907413c76b76f7513b7955e6b9d6274f"
+        "test.cjs": "ed031b3253ec18bc5da1393d19d93afae5e0d162"
       }
     },
     "groups/atlas/plugins/what_to_eat": {

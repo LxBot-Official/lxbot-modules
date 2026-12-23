@@ -31,6 +31,9 @@ const MAX_AVATAR_BYTES = 1024 * 1024;
 const MAX_IMAGE_PIXELS = 4096 * 4096;
 const MEDIA_TIMEOUT_MS = 10000;
 const STANDALONE_URL_RE = /^<?https?:\/\/\S+>?$/i;
+const DEFAULT_IGNORE_CONFIG_PATH = '/workspace/twitter_media_card/ignore.json';
+const DEFAULT_IGNORED_NAMES = Object.freeze(['真白']);
+const MAX_IGNORE_CONFIG_BYTES = 64 * 1024;
 
 function fetchBuffer(url, timeoutMs = 8000, signal, limits) {
   return new Promise((resolve, reject) => {
@@ -867,6 +870,101 @@ async function generateCard(input, {
   return { type: 'image', path: outPngPath, attachments, tweet: payload, reports: rendered.reports };
 }
 
+function normalizeStringList(values) {
+  if (!Array.isArray(values)) return [];
+  const out = [];
+  for (const item of values) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed) out.push(trimmed);
+  }
+  return out;
+}
+
+function loadIgnoreConfig(configPath = DEFAULT_IGNORE_CONFIG_PATH, logger) {
+  if (!configPath || typeof configPath !== 'string') {
+    return { userIds: [], names: [] };
+  }
+  try {
+    const stat = fs.lstatSync(configPath);
+    if (!stat.isFile() || stat.size > MAX_IGNORE_CONFIG_BYTES) {
+      logger?.warn('Ignored oversized or non-regular ignore config:', configPath);
+      return { userIds: [], names: [] };
+    }
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      logger?.warn('Ignored malformed ignore config:', configPath);
+      return { userIds: [], names: [] };
+    }
+    return {
+      userIds: normalizeStringList(parsed.userIds),
+      names: normalizeStringList(parsed.names)
+    };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { userIds: [], names: [] };
+    }
+    logger?.warn('Failed to load ignore config:', configPath, err?.message || err);
+    return { userIds: [], names: [] };
+  }
+}
+
+function collectSenderFields(session) {
+  if (!session || typeof session !== 'object') {
+    return { userIds: [], names: [] };
+  }
+  const sender = session.sender && typeof session.sender === 'object' ? session.sender : null;
+  const author = session.author && typeof session.author === 'object' ? session.author : null;
+  const userIds = normalizeStringList([
+    session.userId,
+    sender?.userId,
+    sender?.unionId,
+    author?.userId,
+    author?.id
+  ]);
+  const names = normalizeStringList([
+    session.username,
+    session.nickname,
+    session.memberNickname,
+    sender?.displayName,
+    sender?.username,
+    sender?.nickname,
+    sender?.memberNickname,
+    author?.displayName,
+    author?.username,
+    author?.nickname,
+    author?.memberNickname,
+    author?.name
+  ]);
+  return { userIds, names };
+}
+
+function shouldIgnoreSender(session, options = {}) {
+  const {
+    ignoreConfigPath = DEFAULT_IGNORE_CONFIG_PATH,
+    defaultIgnoredNames = DEFAULT_IGNORED_NAMES,
+    ignoredUserIds = [],
+    ignoredNames = [],
+    logger
+  } = options;
+  const { userIds, names } = collectSenderFields(session);
+  if (!userIds.length && !names.length) return false;
+
+  const fileConfig = loadIgnoreConfig(ignoreConfigPath, logger);
+  const blockedIds = new Set([
+    ...normalizeStringList(ignoredUserIds),
+    ...fileConfig.userIds
+  ]);
+  if (userIds.some(id => blockedIds.has(id))) return true;
+
+  const blockedNames = new Set([
+    ...normalizeStringList(defaultIgnoredNames),
+    ...normalizeStringList(ignoredNames),
+    ...fileConfig.names
+  ]);
+  return names.some(name => blockedNames.has(name));
+}
+
 function shouldPassthrough(session, text) {
   const isStandalone = STANDALONE_URL_RE.test(text) || Boolean(session.nativeShare);
   const hasExtraParts =
@@ -885,6 +983,17 @@ function apply(ctx, config = {}) {
 
     const targetUrl = extractTweetUrl(text);
     if (!targetUrl) return next();
+
+    if (shouldIgnoreSender(session, {
+      ignoreConfigPath: config.ignoreConfigPath,
+      defaultIgnoredNames: config.defaultIgnoredNames,
+      ignoredUserIds: config.ignoredUserIds,
+      ignoredNames: config.ignoredNames,
+      logger
+    })) {
+      logger.info('Skipped ignored sender for tweet link');
+      return next();
+    }
 
     const run = async () => {
       try {
@@ -922,7 +1031,12 @@ module.exports = {
   name: 'twitter_media_card',
   apply,
   generateCard,
+  loadIgnoreConfig,
+  collectSenderFields,
+  shouldIgnoreSender,
   shouldPassthrough,
+  DEFAULT_IGNORE_CONFIG_PATH,
+  DEFAULT_IGNORED_NAMES,
   resolveUrl,
   extractTweetUrl,
   formatCount,
