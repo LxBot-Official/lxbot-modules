@@ -23,20 +23,29 @@ const {
   parseTranslationPayload,
   translateTweetText
 } = twitterPlugin;
-const { renderCard, toPost, renderPanels, getTranslationLabel } = require('./render_card');
+const {
+  renderCard,
+  toPost,
+  renderPanels,
+  getTranslationLabel,
+  resolveCjkLocale,
+  extractTtcFace,
+  getRenderer,
+  SYSTEM_SC_FONTS
+} = require('./render_card');
 const desktop = { surface: 'web-detail', width: 600, dpr: 2, theme: 'light', expanded: true };
 
-async function nativeRenderer(post) {
-  const { loadXeet } = await import(require.resolve('@xeet/core/node'));
-  const xeet = await loadXeet({ lazy: true });
+async function nativeRenderer(post, locale) {
+  const effectiveLocale = locale ?? resolveCjkLocale({}, post);
+  const xeet = await getRenderer(effectiveLocale);
   await xeet.ensureFonts({ post, options: desktop });
   return xeet;
 }
 
-async function assertNativePng(actual, post) {
-  const xeet = await nativeRenderer(post);
+async function assertNativePng(actual, post, locale) {
+  const xeet = await nativeRenderer(post, locale);
   const expected = xeet.render(post, desktop);
-  assert.equal(Buffer.compare(actual, expected.png), 0, 'expected the exact PNG produced by @xeet/core/node');
+  assert.equal(Buffer.compare(actual, expected.png), 0, 'expected the exact PNG produced by the matching @xeet/core renderer');
 }
 
 function requestLabel(url) {
@@ -1531,4 +1540,204 @@ test('middleware ignores default ignored sender name and local ignore.json userI
   assert.equal(newlyIgnored.backgroundCount, 0);
   assert.equal(newlyIgnored.messages.length, 0);
   assert.equal(apiCalls, 2);
+});
+
+test('resolveCjkLocale routes Chinese, translated, Japanese, and non-CJK tweets accurately', async () => {
+  const cases = [
+    [
+      'simplified Chinese tweet by lang',
+      { text: '过期土豆：陈胜吴广', lang: 'zh' },
+      'sc'
+    ],
+    [
+      'simplified Chinese tweet without lang (Han only)',
+      { text: '过期土豆：陈胜吴广' },
+      'sc'
+    ],
+    [
+      'Chinese tweet quoting a Japanese word with kana while lang=zh-CN',
+      { text: '刚刚学了一个词：ありがとう', lang: 'zh-CN' },
+      'sc'
+    ],
+    [
+      'Japanese tweet translated into Chinese uses SC renderer',
+      { text: '今日はいい天気ですね', lang: 'ja', translation: { text: '今天天气真不错：适合出门' } },
+      'sc'
+    ],
+    [
+      'English tweet translated into Chinese uses SC renderer',
+      { text: 'Hello world', lang: 'en', translation: '你好：世界' },
+      'sc'
+    ],
+    [
+      'pure Japanese tweet with lang=ja keeps JP renderer',
+      { text: '今日はいい天気ですね：東京タワー', lang: 'ja' },
+      'jp'
+    ],
+    [
+      'Japanese tweet with kana and missing lang keeps JP renderer',
+      { text: '期限切れのじゃがいも：テスト' },
+      'jp'
+    ],
+    [
+      'pure Japanese tweet with kanji-only body and lang=ja keeps JP renderer',
+      { text: '東京大学入学試験', lang: 'ja' },
+      'jp'
+    ],
+    [
+      'untranslated Japanese tweet whose translation equals Japanese original keeps JP renderer',
+      { text: 'これは日本語テストです', lang: 'ja', translation: 'これは日本語テストです' },
+      'jp'
+    ],
+    [
+      'pure English tweet with no CJK uses default renderer without loading SC fonts',
+      { text: 'Launching v2.0 today!', lang: 'en', authorName: 'Alice' },
+      'default'
+    ],
+    [
+      'English tweet quoting a Chinese tweet uses SC renderer',
+      { text: 'Look at this:', lang: 'en', quote: { text: '过期土豆：陈胜吴广', lang: 'zh' } },
+      'sc'
+    ],
+    [
+      'English tweet quoting a Japanese tweet keeps JP renderer',
+      { text: 'Look at this:', lang: 'en', quote: { text: 'これは日本語です', lang: 'ja' } },
+      'jp'
+    ],
+    [
+      'Chinese author name with ASCII body uses SC renderer',
+      { text: 'Hello 2026', lang: 'en', authorName: '过期土豆' },
+      'sc'
+    ],
+    [
+      'Japanese author name with kana and ASCII body keeps JP renderer',
+      { text: 'Hello 2026', lang: 'en', authorName: 'じゃがいも' },
+      'jp'
+    ],
+    [
+      'empty Japanese tweet quoting a Chinese tweet uses SC renderer',
+      { text: '', lang: 'ja', authorName: 'Observer', quote: { text: '过期土豆：陈胜吴广', lang: 'zh' } },
+      'sc'
+    ],
+    [
+      'repost context in Chinese with ASCII body uses SC renderer',
+      { text: 'Hello world', lang: 'en', repostedBy: 'Tester' },
+      'sc'
+    ]
+  ];
+
+  for (const [label, data, expected] of cases) {
+    const post = await toPost(data);
+    assert.equal(resolveCjkLocale(data, post), expected, label);
+  }
+});
+
+test('extractTtcFace parses Noto Sans CJK SC from system TTC and rejects malformed inputs', () => {
+  assert.throws(() => extractTtcFace(Buffer.from('not-a-font')), /Unsupported font signature|Invalid font buffer/);
+  assert.throws(() => extractTtcFace(Buffer.alloc(4)), /Invalid font buffer/);
+  const fakeOtf = Buffer.from('OTTO\x00\x00\x00\x00\x00\x00\x00\x00', 'latin1');
+  assert.equal(extractTtcFace(fakeOtf), fakeOtf, 'standalone OTF passes through unchanged');
+
+  const hasSystemSc = fs.existsSync(SYSTEM_SC_FONTS.regular) && fs.existsSync(SYSTEM_SC_FONTS.bold);
+  if (!hasSystemSc) return;
+
+  for (const [weight, fontPath] of Object.entries(SYSTEM_SC_FONTS)) {
+    const ttc = fs.readFileSync(fontPath);
+    const otf = extractTtcFace(ttc);
+    assert.equal(otf.toString('ascii', 0, 4), 'OTTO', `${weight} extracted face should be CFF/OTTO`);
+    assert.ok(otf.length > 1_000_000, `${weight} extracted SC face should contain full glyph tables`);
+    assert.ok(otf.length < ttc.length, `${weight} extracted single face should be smaller than TTC`);
+    // Verify checksumAdjustment integrity: whole-file 32-bit big-endian sum must equal 0xB1B0AFBA.
+    let sum = 0;
+    for (let i = 0; i < otf.length; i += 4) {
+      sum = (sum + otf.readUInt32BE(i)) >>> 0;
+    }
+    assert.equal(sum, 0xB1B0AFBA, `${weight} extracted OTF must have valid SFNT head checksumAdjustment`);
+  }
+});
+
+test('CJK font routing renders Chinese with Noto Sans CJK SC, keeps Japanese native, and falls back safely when fonts are missing', async t => {
+  const fixedNow = '2026-04-19T12:00:00Z';
+  const zhData = {
+    authorName: '过期土豆：测试',
+    authorHandle: 'zh_tester',
+    text: '过期土豆：陈胜吴广，直骨门龙试。',
+    lang: 'zh',
+    now: fixedNow
+  };
+  const jpData = {
+    authorName: '日本語テスト',
+    authorHandle: 'jp_tester',
+    text: '期限切れのじゃがいも：直骨門竜テスト。',
+    lang: 'ja',
+    now: fixedNow
+  };
+
+  const zhCard = await renderCard(zhData);
+  const jpCard = await renderCard(jpData);
+  const zhPost = await toPost(zhData);
+  const jpPost = await toPost(jpData);
+
+  assert.equal(zhCard.locale, 'sc');
+  assert.equal(jpCard.locale, 'jp');
+  assert.equal(jpCard.cjkFont, 'default');
+
+  const defaultRenderer = await getRenderer('default');
+  await defaultRenderer.ensureFonts({ post: jpPost, options: desktop });
+  const expectedJpPng = defaultRenderer.render(jpPost, desktop).png;
+  assert.equal(
+    Buffer.compare(Buffer.from(jpCard.png), Buffer.from(expectedJpPng)),
+    0,
+    'pure Japanese tweet must match native @xeet/core JP rendering byte-for-byte'
+  );
+
+  // When system Noto Sans CJK SC is present, Chinese card uses SC font and visibly differs from JP-default rendering.
+  const hasSystemSc = fs.existsSync(SYSTEM_SC_FONTS.regular) && fs.existsSync(SYSTEM_SC_FONTS.bold);
+  if (hasSystemSc) {
+    assert.equal(zhCard.cjkFont, 'noto-cjk-sc');
+    await defaultRenderer.ensureFonts({ post: zhPost, options: desktop });
+    const jpDefaultForZh = defaultRenderer.render(zhPost, desktop).png;
+    assert.notEqual(
+      Buffer.compare(Buffer.from(zhCard.png), Buffer.from(jpDefaultForZh)),
+      0,
+      'Chinese card rendered with Noto Sans CJK SC must differ from default JP-prioritized CJK rendering'
+    );
+
+    // Emoji and non-CJK packs still load cleanly on the isolated SC renderer.
+    const emojiZh = await renderCard({
+      authorName: '过期土豆',
+      authorHandle: 'zh_emoji',
+      text: '过期土豆：陈胜吴广 🚀🛰️ 한국어',
+      lang: 'zh',
+      now: fixedNow
+    });
+    assert.equal(emojiZh.cjkFont, 'noto-cjk-sc');
+    assert.equal(emojiZh.reports[0].text.visible, '过期土豆：陈胜吴广 🚀🛰️ 한국어');
+  }
+
+  // Fallback: missing or corrupted font files must gracefully degrade to the default renderer without throwing.
+  const missingDir = temporaryCache(t);
+  const fallbackMissing = await renderCard(zhData, {
+    fontPaths: {
+      regular: path.join(missingDir, 'missing-regular.ttc'),
+      bold: path.join(missingDir, 'missing-bold.ttc')
+    }
+  });
+  assert.equal(fallbackMissing.locale, 'sc');
+  assert.equal(fallbackMissing.cjkFont, 'default');
+
+  const corruptRegular = path.join(missingDir, 'corrupt-regular.ttc');
+  const corruptBold = path.join(missingDir, 'corrupt-bold.ttc');
+  fs.writeFileSync(corruptRegular, 'corrupted-font-bytes');
+  fs.writeFileSync(corruptBold, 'corrupted-font-bytes');
+  const fallbackCorrupt = await renderCard(zhData, {
+    fontPaths: { regular: corruptRegular, bold: corruptBold }
+  });
+  assert.equal(fallbackCorrupt.locale, 'sc');
+  assert.equal(fallbackCorrupt.cjkFont, 'default');
+
+  await defaultRenderer.ensureFonts({ post: zhPost, options: desktop });
+  const defaultZhPng = defaultRenderer.render(zhPost, desktop).png;
+  assert.equal(Buffer.compare(Buffer.from(fallbackMissing.png), Buffer.from(defaultZhPng)), 0);
+  assert.equal(Buffer.compare(Buffer.from(fallbackCorrupt.png), Buffer.from(defaultZhPng)), 0);
 });
