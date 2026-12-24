@@ -2,12 +2,16 @@
 const fs = require('fs');
 const path = require('path');
 const { createHash, randomUUID } = require('node:crypto');
+const { execFile } = require('node:child_process');
+const { promisify } = require('node:util');
 const https = require('https');
 const http = require('http');
 const sharp = require('sharp');
 
 const { h } = require('@lxbot/plugin-sdk');
-const { renderCard, translationText } = require('./render_card');
+const { renderCard, translationText, disposeRenderers } = require('./render_card');
+
+const execFileAsync = promisify(execFile);
 
 const ALLOWED_HOSTS = new Set([
   'x.com',
@@ -22,14 +26,39 @@ const STATUS_PATH_RE = /^\/([A-Za-z0-9_]{1,20}|i(?:\/web)?)\/status(?:es)?\/([0-
 
 const EMBED_ORIGIN = 'https://cdn.syndication.twimg.com';
 const BADGE_ORIGIN = 'https://pbs.twimg.com';
+const MEDIA_HOSTS = new Set(['pbs.twimg.com', 'video.twimg.com']);
+const MAX_MEDIA_ITEMS = 4;
+const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 32 * 1024 * 1024;
+const MAX_GIF_BYTES = 8 * 1024 * 1024;
+const MAX_TOTAL_MEDIA_BYTES = 64 * 1024 * 1024;
+const MAX_AVATAR_BYTES = 1024 * 1024;
+const MAX_IMAGE_PIXELS = 4096 * 4096;
+const MEDIA_TIMEOUT_MS = 10000;
+const GIF_CONVERT_TIMEOUT_MS = 15000;
+const GIF_TRANSCODE_TIERS = Object.freeze([
+  Object.freeze({ maxDim: 540, fps: 15, maxColors: 256, bayerScale: 3 }),
+  Object.freeze({ maxDim: 400, fps: 12, maxColors: 128, bayerScale: 4 }),
+  Object.freeze({ maxDim: 320, fps: 10, maxColors: 96, bayerScale: 5 })
+]);
 const STANDALONE_URL_RE = /^<?https?:\/\/\S+>?$/i;
+const DEFAULT_IGNORE_CONFIG_PATH = '/workspace/twitter_card/ignore.json';
+const DEFAULT_IGNORED_NAMES = Object.freeze([]);
+const MAX_IGNORE_CONFIG_BYTES = 64 * 1024;
 
 function fetchBuffer(url, timeoutMs = 8000, signal, limits) {
   return new Promise((resolve, reject) => {
     if (limits) {
-      const target = new URL(url);
-      if (target.origin !== limits.origin || target.username || target.password) {
+      let target;
+      try { target = new URL(url); } catch { return reject(new Error('Invalid asset URL')); }
+      if (limits.origin && target.origin !== limits.origin) {
         return reject(new Error('Unexpected asset origin'));
+      }
+      if (target.username || target.password || target.protocol !== 'https:') {
+        return reject(new Error('Unexpected asset URL'));
+      }
+      if (typeof limits.validate === 'function' && !limits.validate(target)) {
+        return reject(new Error('Unexpected asset path'));
       }
     }
     const client = url.startsWith('https') ? https : http;
@@ -239,7 +268,7 @@ function isGifMedia(m) {
   if (!m || typeof m !== 'object') return false;
   const type = String(m.type || '').toLowerCase();
   if (type === 'gif' || type === 'animated_gif') return true;
-  if (typeof m.url === 'string' && /tweet_video/i.test(m.url)) return true;
+  if (typeof m.url === 'string' && /\/tweet_video\//i.test(m.url)) return true;
   return false;
 }
 
@@ -253,20 +282,60 @@ function isVideoMedia(m) {
   return false;
 }
 
+function firstString(...values) {
+  return values.find(value => typeof value === 'string' && value.trim())?.trim() || null;
+}
+
+function extractVariantMp4Url(m) {
+  if (!m || typeof m !== 'object') return null;
+  const lists = [m.variants, m.formats, m.video_info?.variants];
+  let best = null;
+  let bestBitrate = -1;
+  for (const list of lists) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue;
+      const url = firstString(entry.url);
+      if (!url) continue;
+      const ct = String(entry.content_type || entry.container || '').toLowerCase();
+      if (ct && !ct.includes('mp4')) continue;
+      if (!ct && !/\.mp4(?:\?|$)/i.test(url)) continue;
+      const bitrate = Number.isFinite(Number(entry.bitrate)) ? Number(entry.bitrate) : 0;
+      if (!best || bitrate > bestBitrate) {
+        best = url;
+        bestBitrate = bitrate;
+      }
+    }
+  }
+  return best;
+}
+
 function extractMediaItemUrl(m) {
   if (!m || typeof m !== 'object') return null;
   const isVideo = isVideoMedia(m);
-  return isVideo
-    ? (m.thumbnail_url || m.url || null)
-    : (m.url || m.thumbnail_url || null);
+  if (!isVideo) {
+    return firstString(m.url, m.media_url_https, m.media_url, m.thumbnail_url);
+  }
+  const thumb = firstString(m.thumbnail_url, m.thumbnail, m.poster, m.preview_url);
+  if (thumb) return thumb;
+  const fallbackThumb = firstString(m.media_url_https, m.media_url);
+  if (fallbackThumb && !/\.mp4(?:\?|$)/i.test(fallbackThumb)) return fallbackThumb;
+  return null;
+}
+
+function extractMediaDownloadUrl(m, isVideo) {
+  if (!m || typeof m !== 'object') return null;
+  if (!isVideo) return extractMediaItemUrl(m);
+  return firstString(m.download_url, m.video_url, m.src, m.url, extractVariantMp4Url(m), m.media_url_https);
 }
 
 function normalizeMediaItem(m) {
   if (!m || typeof m !== 'object') return null;
-  const url = extractMediaItemUrl(m);
-  if (!url) return null;
   const isGif = isGifMedia(m);
   const isVideo = isVideoMedia(m);
+  const url = extractMediaItemUrl(m);
+  const downloadUrl = extractMediaDownloadUrl(m, isVideo);
+  if (!url && !downloadUrl) return null;
   const type = isGif ? 'gif' : (isVideo ? 'video' : 'photo');
   const width = m.width ? Number(m.width) : (m.size && m.size.width ? Number(m.size.width) : 0);
   const height = m.height ? Number(m.height) : (m.size && m.size.height ? Number(m.size.height) : 0);
@@ -288,6 +357,7 @@ function normalizeMediaItem(m) {
 
   return {
     url,
+    downloadUrl,
     width: Number.isFinite(width) ? width : 0,
     height: Number.isFinite(height) ? height : 0,
     type,
@@ -407,8 +477,8 @@ function normalizeTweetPayload(res, fallbackUser, fallbackId) {
     }
     const mediaItems = rawMediaList
       .map(normalizeMediaItem)
-      .filter(Boolean)
-      .slice(0, 4);
+      .filter(item => item && (item.url || item.downloadUrl))
+      .slice(0, MAX_MEDIA_ITEMS);
 
     const firstMedia = mediaItems[0] || null;
     const videoMedia = mediaItems.find(m => m.isVideo) || null;
@@ -423,13 +493,14 @@ function normalizeTweetPayload(res, fallbackUser, fallbackId) {
       authorName: author.name || author.screen_name || fallbackUser || 'Unknown',
       authorHandle: author.screen_name ? `@${author.screen_name}` : (fallbackUser && fallbackUser !== 'i' ? `@${fallbackUser}` : ''),
       mediaUrl: firstMedia ? firstMedia.url : null,
+      mediaDownloadUrl: firstMedia ? firstMedia.downloadUrl : null,
       mediaWidth: firstMedia ? firstMedia.width : 0,
       mediaHeight: firstMedia ? firstMedia.height : 0,
       isVideo: Boolean(videoMedia),
       isGif: Boolean(videoMedia && videoMedia.isGif),
       duration: videoMedia ? videoMedia.duration : '',
       mediaItems,
-      mediaUrls: mediaItems.map(m => m.url),
+      mediaUrls: mediaItems.map(m => m.url || m.downloadUrl).filter(Boolean),
       pubDate: formatDate(t.created_timestamp, t.created_at),
       replies: t.replies,
       retweets: t.reposts ?? t.retweets,
@@ -445,11 +516,11 @@ function normalizeTweetPayload(res, fallbackUser, fallbackId) {
     if (Array.isArray(res.media_extended) && res.media_extended.length) {
       for (const ext of res.media_extended) {
         const item = normalizeMediaItem(ext);
-        if (item) mediaItems.push(item);
-        if (mediaItems.length >= 4) break;
+        if (item && (item.url || item.downloadUrl)) mediaItems.push(item);
+        if (mediaItems.length >= MAX_MEDIA_ITEMS) break;
       }
     } else if (Array.isArray(res.mediaURLs) && res.mediaURLs.length) {
-      for (const u of res.mediaURLs.slice(0, 4)) {
+      for (const u of res.mediaURLs.slice(0, MAX_MEDIA_ITEMS)) {
         if (typeof u === 'string' && u) {
           const item = normalizeMediaItem({ url: u });
           if (item) mediaItems.push(item);
@@ -468,13 +539,14 @@ function normalizeTweetPayload(res, fallbackUser, fallbackId) {
       authorName: res.user_name || res.user_screen_name || fallbackUser || 'Unknown',
       authorHandle: res.user_screen_name ? `@${res.user_screen_name}` : '',
       mediaUrl: firstMedia ? firstMedia.url : null,
+      mediaDownloadUrl: firstMedia ? firstMedia.downloadUrl : null,
       mediaWidth: firstMedia ? firstMedia.width : 0,
       mediaHeight: firstMedia ? firstMedia.height : 0,
       isVideo: Boolean(videoMedia),
       isGif: Boolean(videoMedia && videoMedia.isGif),
       duration: videoMedia ? videoMedia.duration : '',
       mediaItems,
-      mediaUrls: mediaItems.map(m => m.url),
+      mediaUrls: mediaItems.map(m => m.url || m.downloadUrl).filter(Boolean),
       pubDate: formatDate(res.date_epoch, res.date),
       replies: res.replies,
       retweets: res.retweets,
@@ -485,6 +557,161 @@ function normalizeTweetPayload(res, fallbackUser, fallbackId) {
   }
 
   throw new Error('推文解析接口返回格式无法识别');
+}
+
+function trustedAssetUrl(value, kind = 'media') {
+  if (typeof value !== 'string' || value.length > 4096) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    if (kind === 'badge') {
+      if (url.origin !== BADGE_ORIGIN || !url.pathname.startsWith('/')) return null;
+    } else if (kind === 'avatar') {
+      if (url.hostname !== 'pbs.twimg.com' || !url.pathname.startsWith('/profile_images/')) return null;
+    } else {
+      if (!MEDIA_HOSTS.has(url.hostname)) return null;
+      if (url.hostname === 'pbs.twimg.com' && !['/media/', '/amplify_video_thumb/', '/tweet_video_thumb/'].some(prefix => url.pathname.startsWith(prefix))) return null;
+      if (url.hostname === 'video.twimg.com' && !url.pathname.startsWith('/')) return null;
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchTrustedAsset(url, requestBuffer, timeoutMs, maxBytes, kind = 'media') {
+  const target = trustedAssetUrl(url, kind);
+  if (!target) throw new Error('Untrusted media source');
+  return requestWithin(requestBuffer, target.href, timeoutMs, {
+    origin: target.origin,
+    maxBytes,
+    validate: candidate => trustedAssetUrl(candidate.href, kind)?.hostname === target.hostname
+  });
+}
+
+function isMp4Buffer(bytes) {
+  return Buffer.isBuffer(bytes) && bytes.length >= 8 && (
+    bytes.subarray(4, 8).toString('ascii') === 'ftyp' ||
+    (bytes.length >= 12 && bytes.subarray(8, 12).toString('ascii') === 'ftyp')
+  );
+}
+
+function isGifBuffer(bytes) {
+  if (!Buffer.isBuffer(bytes) || bytes.length < 14) return false;
+  const header = bytes.subarray(0, 6).toString('ascii');
+  return header === 'GIF89a' || header === 'GIF87a';
+}
+
+async function validateGifBuffer(bytes, maxGifBytes = MAX_GIF_BYTES) {
+  if (!isGifBuffer(bytes) || bytes.length > maxGifBytes) return false;
+  try {
+    const meta = await sharp(bytes, { animated: false, limitInputPixels: MAX_IMAGE_PIXELS }).metadata();
+    return meta.format === 'gif' && Number(meta.width) > 0 && Number(meta.height) > 0;
+  } catch {
+    return false;
+  }
+}
+
+function parseFrameRate(raw) {
+  if (typeof raw !== 'string') return 0;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '0/0') return 0;
+  const parts = trimmed.split('/');
+  if (parts.length === 2) {
+    const num = Number(parts[0]);
+    const den = Number(parts[1]);
+    return Number.isFinite(num) && Number.isFinite(den) && den > 0 ? num / den : 0;
+  }
+  const value = Number(trimmed);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
+async function probeSourceFps(inputPath, { ffprobePath = 'ffprobe', timeoutMs = 4000 } = {}) {
+  try {
+    const { stdout } = await execFileAsync(ffprobePath, [
+      '-v', 'error',
+      '-select_streams', 'v:0',
+      '-show_entries', 'stream=avg_frame_rate,r_frame_rate',
+      '-of', 'json',
+      inputPath
+    ], { timeout: timeoutMs, maxBuffer: 64 * 1024 });
+    const parsed = JSON.parse(String(stdout || '{}'));
+    const stream = Array.isArray(parsed.streams) ? parsed.streams[0] : null;
+    if (!stream) return 0;
+    const avgFps = parseFrameRate(stream.avg_frame_rate);
+    const rFps = parseFrameRate(stream.r_frame_rate);
+    if (avgFps > 0 && avgFps <= 240) {
+      if (rFps > 30 && rFps <= 240) return Math.max(avgFps, rFps);
+      return avgFps;
+    }
+    return rFps > 0 && rFps <= 240 ? rFps : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function buildGifFilterGraph({ maxDim, fps, maxColors, bayerScale, preserveSourceFps = false }) {
+  const chain = [];
+  if (!preserveSourceFps) {
+    chain.push(`fps=${fps}`);
+  }
+  chain.push(`scale=w=min(${maxDim}\\,iw):h=min(${maxDim}\\,ih):force_original_aspect_ratio=decrease:flags=lanczos`);
+  return `${chain.join(',')},split[s0][s1];[s0]palettegen=max_colors=${maxColors}:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=${bayerScale}:diff_mode=rectangle`;
+}
+
+async function defaultRunFfmpeg(args, { ffmpegPath = 'ffmpeg', timeoutMs = GIF_CONVERT_TIMEOUT_MS } = {}) {
+  await execFileAsync(ffmpegPath, args, { timeout: timeoutMs, maxBuffer: 256 * 1024 });
+}
+
+async function transcodeMp4ToGif(mp4Path, gifPath, {
+  maxGifBytes = MAX_GIF_BYTES,
+  timeoutMs = GIF_CONVERT_TIMEOUT_MS,
+  tiers = GIF_TRANSCODE_TIERS,
+  ffmpegPath = 'ffmpeg',
+  ffprobePath = 'ffprobe',
+  runFfmpeg = defaultRunFfmpeg,
+  probeFps = probeSourceFps
+} = {}) {
+  if (!mp4Path || !gifPath || !Array.isArray(tiers) || !tiers.length) return null;
+  const deadline = Date.now() + timeoutMs;
+  const sourceFps = await probeFps(mp4Path, { ffprobePath, timeoutMs: Math.min(3000, timeoutMs) });
+
+  for (let idx = 0; idx < tiers.length; idx++) {
+    const remainingMs = deadline - Date.now();
+    if (remainingMs < 500) break;
+    const tier = tiers[idx];
+    const preserveSourceFps = idx === 0 && sourceFps > 0 && sourceFps <= tier.fps;
+    const filterGraph = buildGifFilterGraph({ ...tier, preserveSourceFps });
+    const tempOut = `${gifPath}.${randomUUID()}.tmp.gif`;
+    const args = [
+      '-y', '-v', 'error',
+      '-i', mp4Path,
+      '-map', '0:v:0',
+      '-an', '-sn', '-dn',
+      '-vf', filterGraph,
+      ...(preserveSourceFps ? ['-fps_mode', 'vfr'] : []),
+      '-loop', '0',
+      '-f', 'gif',
+      tempOut
+    ];
+
+    try {
+      await runFfmpeg(args, { ffmpegPath, timeoutMs: remainingMs, tier, preserveSourceFps, inputPath: mp4Path, outputPath: tempOut });
+      const stat = fs.statSync(tempOut);
+      if (stat.size <= maxGifBytes) {
+        const bytes = fs.readFileSync(tempOut);
+        if (await validateGifBuffer(bytes, maxGifBytes)) {
+          fs.renameSync(tempOut, gifPath);
+          return { path: gifPath, bytes, tierIndex: idx, tier };
+        }
+      }
+    } catch {
+      // Try next compression tier or let caller fall back to original MP4.
+    } finally {
+      try { fs.unlinkSync(tempOut); } catch { /* Renamed on success or never created. */ }
+    }
+  }
+  return null;
 }
 
 function optimizeTwimgUrl(url) {
@@ -578,7 +805,7 @@ function applyEmbeddedAuthor(post, embedded) {
   return true;
 }
 
-async function cachedAvatar(post, cacheDir, requestBuffer) {
+async function cachedAvatar(post, cacheDir, requestBuffer, authorTimeoutMs) {
   if (!post) return null;
   let key = statusId(post.id);
   if (!key && typeof post.avatarUrl === 'string' && post.avatarUrl) {
@@ -586,7 +813,8 @@ async function cachedAvatar(post, cacheDir, requestBuffer) {
     key = `url_${createHash('sha256').update(post.avatarUrl).digest('hex')}`;
   }
   if (!key) return null;
-  return cachedImage(path.join(cacheDir, `tw_${key}_avatar.jpg`), post.avatarUrl, requestBuffer);
+  const download = url => fetchTrustedAsset(url, requestBuffer, authorTimeoutMs, MAX_AVATAR_BYTES, 'avatar');
+  return cachedImage(path.join(cacheDir, `tw_${key}_avatar.jpg`), post.avatarUrl, download);
 }
 
 async function cachedImage(file, url, download) {
@@ -618,8 +846,186 @@ async function cacheAuthorImages(posts, cacheDir, requestBuffer, authorTimeoutMs
       const hash = createHash('sha256').update(url).digest('hex');
       badges.set(url, cachedImage(path.join(cacheDir, `tw_badge_${hash}.png`), url, downloadBadge));
     }
-    [post.facePath, post.badgePath] = await Promise.all([cachedAvatar(post, cacheDir, requestBuffer), badges.get(url)]);
+    [post.facePath, post.badgePath] = await Promise.all([cachedAvatar(post, cacheDir, requestBuffer, authorTimeoutMs), badges.get(url)]);
   }));
+}
+
+async function writeAtomic(file, bytes) {
+  const tempPath = `${file}.${randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tempPath, bytes, { flag: 'wx' });
+    fs.renameSync(tempPath, file);
+  } finally {
+    try { fs.unlinkSync(tempPath); } catch { /* The rename completed or there was no temp file. */ }
+  }
+}
+
+async function downloadTweetMedia(payload, sourceMediaList, {
+  requestBuffer,
+  cacheDir,
+  mediaTimeoutMs,
+  gifMaxBytes = MAX_GIF_BYTES,
+  gifConvertTimeoutMs = GIF_CONVERT_TIMEOUT_MS,
+  gifTranscodeTiers = GIF_TRANSCODE_TIERS,
+  ffmpegPath = 'ffmpeg',
+  ffprobePath = 'ffprobe',
+  convertGif = transcodeMp4ToGif
+}) {
+  const downloadedMedia = [];
+  const attachments = [];
+  let totalBytes = 0;
+  const addBytes = size => {
+    if (!Number.isSafeInteger(size) || size < 0 || totalBytes + size > MAX_TOTAL_MEDIA_BYTES) return false;
+    totalBytes += size;
+    return true;
+  };
+
+  for (let i = 0; i < sourceMediaList.length && i < MAX_MEDIA_ITEMS; i++) {
+    const item = sourceMediaList[i];
+    if (!item) continue;
+
+    // The card uses a verified raster thumbnail. A direct video/GIF URL is sent separately.
+    if (item.url) {
+      const imagePath = path.join(cacheDir, `tw_${payload.id}_media_${i}.jpg`);
+      let imageBytes = null;
+      if (fs.existsSync(imagePath)) {
+        try {
+          imageBytes = fs.readFileSync(imagePath);
+          if (imageBytes.length > MAX_IMAGE_BYTES) imageBytes = null;
+          if (imageBytes) await sharp(imageBytes, { limitInputPixels: MAX_IMAGE_PIXELS }).metadata();
+        } catch { imageBytes = null; }
+      }
+      if (!imageBytes && totalBytes < MAX_TOTAL_MEDIA_BYTES) {
+        try {
+          const raw = await fetchTrustedAsset(
+            optimizeTwimgUrl(item.url), requestBuffer, mediaTimeoutMs, MAX_IMAGE_BYTES, 'media'
+          );
+          if (addBytes(raw.length)) {
+            await sharp(raw, { limitInputPixels: MAX_IMAGE_PIXELS }).metadata();
+            imageBytes = raw;
+            await writeAtomic(imagePath, imageBytes);
+          }
+        } catch { /* A bad or oversized thumbnail only removes it from the card. */ }
+      }
+      if (imageBytes && fs.existsSync(imagePath)) {
+        downloadedMedia.push({
+          path: imagePath,
+          width: item.width || 0,
+          height: item.height || 0,
+          type: item.isVideo ? 'video' : 'photo',
+          isVideo: Boolean(item.isVideo),
+          isGif: Boolean(item.isGif),
+          duration: item.duration || ''
+        });
+        if (!item.isVideo) attachments.push({ path: imagePath, type: 'image' });
+      }
+    }
+
+    if (!item.isVideo) continue;
+    const videoUrl = item.downloadUrl || item.url;
+    if (!videoUrl || totalBytes >= MAX_TOTAL_MEDIA_BYTES) continue;
+
+    const videoPath = path.join(cacheDir, `tw_${payload.id}_video_${i}.mp4`);
+    if (item.isGif) {
+      const gifPath = path.join(cacheDir, `tw_${payload.id}_gif_${i}.gif`);
+      let cachedGifBytes = null;
+      if (fs.existsSync(gifPath)) {
+        try {
+          const cached = fs.readFileSync(gifPath);
+          if (await validateGifBuffer(cached, gifMaxBytes)) cachedGifBytes = cached;
+          else fs.unlinkSync(gifPath);
+        } catch { cachedGifBytes = null; }
+      }
+      if (cachedGifBytes && fs.existsSync(gifPath)) {
+        attachments.push({ path: gifPath, type: 'image', isGif: true });
+        continue;
+      }
+
+      // Reuse previously cached fallback MP4 if present; otherwise download to a unique temp MP4.
+      let cachedFallbackMp4 = false;
+      if (fs.existsSync(videoPath)) {
+        try {
+          const cached = fs.readFileSync(videoPath);
+          if (cached.length <= MAX_VIDEO_BYTES && isMp4Buffer(cached)) cachedFallbackMp4 = true;
+          else fs.unlinkSync(videoPath);
+        } catch { cachedFallbackMp4 = false; }
+      }
+
+      if (cachedFallbackMp4) {
+        const converted = await convertGif(videoPath, gifPath, {
+          maxGifBytes: gifMaxBytes,
+          timeoutMs: gifConvertTimeoutMs,
+          tiers: gifTranscodeTiers,
+          ffmpegPath,
+          ffprobePath
+        }).catch(() => null);
+        if (converted?.path && fs.existsSync(converted.path)) {
+          try { fs.unlinkSync(videoPath); } catch { /* Best-effort cleanup of fallback MP4. */ }
+          attachments.push({ path: converted.path, type: 'image', isGif: true });
+        } else if (fs.existsSync(videoPath)) {
+          attachments.push({ path: videoPath, type: 'video' });
+        }
+        continue;
+      }
+
+      let raw = null;
+      try {
+        const fetched = await fetchTrustedAsset(videoUrl, requestBuffer, mediaTimeoutMs, MAX_VIDEO_BYTES, 'media');
+        if (addBytes(fetched.length)) raw = fetched;
+      } catch { /* GIF delivery is best effort and never blocks the card. */ }
+      if (!raw) continue;
+
+      if (await validateGifBuffer(raw, gifMaxBytes)) {
+        await writeAtomic(gifPath, raw);
+        attachments.push({ path: gifPath, type: 'image', isGif: true });
+        continue;
+      }
+      if (!isMp4Buffer(raw)) continue;
+
+      const tmpMp4Path = `${videoPath}.${randomUUID()}.tmp.mp4`;
+      try {
+        fs.writeFileSync(tmpMp4Path, raw, { flag: 'wx' });
+        const converted = await convertGif(tmpMp4Path, gifPath, {
+          maxGifBytes: gifMaxBytes,
+          timeoutMs: gifConvertTimeoutMs,
+          tiers: gifTranscodeTiers,
+          ffmpegPath,
+          ffprobePath
+        }).catch(() => null);
+        if (converted?.path && fs.existsSync(converted.path)) {
+          attachments.push({ path: converted.path, type: 'image', isGif: true });
+        } else {
+          fs.renameSync(tmpMp4Path, videoPath);
+          attachments.push({ path: videoPath, type: 'video' });
+        }
+      } catch { /* Conversion/fallback failure never blocks the card. */ } finally {
+        try { fs.unlinkSync(tmpMp4Path); } catch { /* Cleaned up or renamed to fallback MP4. */ }
+      }
+      continue;
+    }
+
+    let videoBytes = null;
+    if (fs.existsSync(videoPath)) {
+      try {
+        const cached = fs.readFileSync(videoPath);
+        if (cached.length <= MAX_VIDEO_BYTES && isMp4Buffer(cached)) videoBytes = cached;
+        else fs.unlinkSync(videoPath);
+      } catch { videoBytes = null; }
+    }
+    if (!videoBytes) {
+      try {
+        const raw = await fetchTrustedAsset(videoUrl, requestBuffer, mediaTimeoutMs, MAX_VIDEO_BYTES, 'media');
+        if (addBytes(raw.length) && isMp4Buffer(raw)) {
+          videoBytes = raw;
+          await writeAtomic(videoPath, raw);
+        }
+      } catch { /* Video delivery is best effort and never blocks the card. */ }
+    }
+    if (videoBytes && fs.existsSync(videoPath)) {
+      attachments.push({ path: videoPath, type: 'video' });
+    }
+  }
+  return { downloadedMedia, attachments };
 }
 
 async function generateCard(input, {
@@ -630,6 +1036,13 @@ async function generateCard(input, {
   translateTimeoutMs = 4000,
   parentFetchTimeoutMs = 8000,
   authorTimeoutMs = 6000,
+  mediaTimeoutMs = MEDIA_TIMEOUT_MS,
+  gifMaxBytes = MAX_GIF_BYTES,
+  gifConvertTimeoutMs = GIF_CONVERT_TIMEOUT_MS,
+  gifTranscodeTiers = GIF_TRANSCODE_TIERS,
+  ffmpegPath = 'ffmpeg',
+  ffprobePath = 'ffprobe',
+  convertGif = transcodeMp4ToGif,
   now
 } = {}) {
   if (!input || (typeof input.url !== 'string' && typeof input.text !== 'string')) {
@@ -659,11 +1072,11 @@ async function generateCard(input, {
   fs.mkdirSync(cacheDir, { recursive: true });
   const authorImages = cacheAuthorImages([payload, payload.quote], cacheDir, requestBuffer, authorTimeoutMs);
 
-  // Download up to 4 media items (photos or video thumbnails) by index
   const sourceMediaList = Array.isArray(payload.mediaItems) && payload.mediaItems.length
-    ? payload.mediaItems.slice(0, 4)
-    : (payload.mediaUrl ? [{
-        url: payload.mediaUrl,
+    ? payload.mediaItems.slice(0, MAX_MEDIA_ITEMS)
+    : (payload.mediaUrl || payload.mediaDownloadUrl ? [{
+        url: payload.mediaUrl || null,
+        downloadUrl: payload.mediaDownloadUrl || payload.mediaUrl || null,
         width: payload.mediaWidth || 0,
         height: payload.mediaHeight || 0,
         type: payload.isGif ? 'gif' : (payload.isVideo ? 'video' : 'photo'),
@@ -672,43 +1085,134 @@ async function generateCard(input, {
         duration: payload.duration || ''
       }] : []);
 
-  const downloadedMedia = [];
-  for (let i = 0; i < sourceMediaList.length; i++) {
-    const item = sourceMediaList[i];
-    if (!item || !item.url) continue;
-    const prefix = item.isVideo ? 'video' : 'media';
-    const itemPath = path.join(cacheDir, `tw_${payload.id}_${prefix}_${i}.jpg`);
-    if (!fs.existsSync(itemPath)) {
-      try {
-        const mediaBuf = await requestBuffer(optimizeTwimgUrl(item.url));
-        fs.writeFileSync(itemPath, mediaBuf);
-      } catch (_) {}
-    }
-    if (fs.existsSync(itemPath)) {
-      downloadedMedia.push({
-        path: itemPath,
-        width: item.width || 0,
-        height: item.height || 0,
-        type: item.type || (item.isGif ? 'gif' : (item.isVideo ? 'video' : 'photo')),
-        isVideo: Boolean(item.isVideo),
-        isGif: Boolean(item.isGif),
-        duration: item.duration || ''
-      });
-    }
-  }
+  const { downloadedMedia, attachments } = await downloadTweetMedia(payload, sourceMediaList, {
+    requestBuffer,
+    cacheDir,
+    mediaTimeoutMs,
+    gifMaxBytes,
+    gifConvertTimeoutMs,
+    gifTranscodeTiers,
+    ffmpegPath,
+    ffprobePath,
+    convertGif
+  });
 
   await authorImages;
   const render = () => renderCard({ ...payload, mediaItems: downloadedMedia, ...(now !== undefined ? { now } : {}) });
-  const { png, reports } = await render().catch(err => {
-    if (!payload.replyToId || !payload.quote) throw err;
-    // A malformed fetched parent must not prevent xeet from rendering the reply.
-    payload.quote = null;
-    return render();
-  });
+  let rendered;
+  try {
+    rendered = await render();
+  } catch (err) {
+    // A malformed remote attachment must not remove an otherwise valid card.
+    if (downloadedMedia.length) {
+      downloadedMedia.length = 0;
+      try { rendered = await render(); } catch { /* Preserve the original error below. */ }
+    }
+    if (!rendered && payload.replyToId && payload.quote) {
+      payload.quote = null;
+      rendered = await render();
+    }
+    if (!rendered) throw err;
+  }
   fs.mkdirSync(outDir, { recursive: true });
   const outPngPath = path.join(outDir, `twitter_${payload.id}.png`);
-  fs.writeFileSync(outPngPath, png);
-  return { type: 'image', path: outPngPath, tweet: payload, reports };
+  fs.writeFileSync(outPngPath, rendered.png);
+  return { type: 'image', path: outPngPath, attachments, tweet: payload, reports: rendered.reports };
+}
+
+function normalizeStringList(values) {
+  if (!Array.isArray(values)) return [];
+  const out = [];
+  for (const item of values) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (trimmed) out.push(trimmed);
+  }
+  return out;
+}
+
+function loadIgnoreConfig(configPath = DEFAULT_IGNORE_CONFIG_PATH, logger) {
+  if (!configPath || typeof configPath !== 'string') {
+    return { userIds: [], names: [] };
+  }
+  try {
+    const stat = fs.lstatSync(configPath);
+    if (!stat.isFile() || stat.size > MAX_IGNORE_CONFIG_BYTES) {
+      logger?.warn('Ignored oversized or non-regular ignore config:', configPath);
+      return { userIds: [], names: [] };
+    }
+    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      logger?.warn('Ignored malformed ignore config:', configPath);
+      return { userIds: [], names: [] };
+    }
+    return {
+      userIds: normalizeStringList(parsed.userIds),
+      names: normalizeStringList(parsed.names)
+    };
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return { userIds: [], names: [] };
+    }
+    logger?.warn('Failed to load ignore config:', configPath, err?.message || err);
+    return { userIds: [], names: [] };
+  }
+}
+
+function collectSenderFields(session) {
+  if (!session || typeof session !== 'object') {
+    return { userIds: [], names: [] };
+  }
+  const sender = session.sender && typeof session.sender === 'object' ? session.sender : null;
+  const author = session.author && typeof session.author === 'object' ? session.author : null;
+  const userIds = normalizeStringList([
+    session.userId,
+    sender?.userId,
+    sender?.unionId,
+    author?.userId,
+    author?.id
+  ]);
+  const names = normalizeStringList([
+    session.username,
+    session.nickname,
+    session.memberNickname,
+    sender?.displayName,
+    sender?.username,
+    sender?.nickname,
+    sender?.memberNickname,
+    author?.displayName,
+    author?.username,
+    author?.nickname,
+    author?.memberNickname,
+    author?.name
+  ]);
+  return { userIds, names };
+}
+
+function shouldIgnoreSender(session, options = {}) {
+  const {
+    ignoreConfigPath = DEFAULT_IGNORE_CONFIG_PATH,
+    defaultIgnoredNames = DEFAULT_IGNORED_NAMES,
+    ignoredUserIds = [],
+    ignoredNames = [],
+    logger
+  } = options;
+  const { userIds, names } = collectSenderFields(session);
+  if (!userIds.length && !names.length) return false;
+
+  const fileConfig = loadIgnoreConfig(ignoreConfigPath, logger);
+  const blockedIds = new Set([
+    ...normalizeStringList(ignoredUserIds),
+    ...fileConfig.userIds
+  ]);
+  if (userIds.some(id => blockedIds.has(id))) return true;
+
+  const blockedNames = new Set([
+    ...normalizeStringList(defaultIgnoredNames),
+    ...normalizeStringList(ignoredNames),
+    ...fileConfig.names
+  ]);
+  return names.some(name => blockedNames.has(name));
 }
 
 function shouldPassthrough(session, text) {
@@ -722,6 +1226,9 @@ function shouldPassthrough(session, text) {
 
 function apply(ctx, config = {}) {
   const logger = ctx.logger('twitter_card');
+  ctx.on('dispose', () => {
+    disposeRenderers();
+  });
   ctx.middleware(async (session, next) => {
     if (session.replyTo) return next();
     const text = (session.content || '').trim();
@@ -730,11 +1237,30 @@ function apply(ctx, config = {}) {
     const targetUrl = extractTweetUrl(text);
     if (!targetUrl) return next();
 
+    if (shouldIgnoreSender(session, {
+      ignoreConfigPath: config.ignoreConfigPath,
+      defaultIgnoredNames: config.defaultIgnoredNames,
+      ignoredUserIds: config.ignoredUserIds,
+      ignoredNames: config.ignoredNames,
+      logger
+    })) {
+      logger.info('Skipped ignored sender for tweet link');
+      return next();
+    }
+
     const run = async () => {
       try {
         const result = await generateCard({ url: targetUrl }, config);
         if (result.type !== 'image' || !result.path) return;
-        return h.image(result.path);
+        const media = [];
+        const seen = new Set();
+        for (const attachment of result.attachments || []) {
+          if (!attachment?.path || seen.has(attachment.path)) continue;
+          seen.add(attachment.path);
+          media.push(attachment.type === 'video' ? h.video(attachment.path) : h.image(attachment.path));
+        }
+        // One result contains exactly one card followed by the verified attachments.
+        return [h.image(result.path), ...media];
       } catch (err) {
         if (err?.isSensitive) {
           logger.info('Skipped sensitive tweet:', targetUrl);
@@ -758,7 +1284,20 @@ module.exports = {
   name: 'twitter_card',
   apply,
   generateCard,
+  transcodeMp4ToGif,
+  buildGifFilterGraph,
+  isGifBuffer,
+  validateGifBuffer,
+  probeSourceFps,
+  loadIgnoreConfig,
+  collectSenderFields,
+  shouldIgnoreSender,
   shouldPassthrough,
+  DEFAULT_IGNORE_CONFIG_PATH,
+  DEFAULT_IGNORED_NAMES,
+  MAX_GIF_BYTES,
+  GIF_CONVERT_TIMEOUT_MS,
+  GIF_TRANSCODE_TIERS,
   resolveUrl,
   extractTweetUrl,
   formatCount,

@@ -1,6 +1,6 @@
 {
   "name": "twitter_card",
-  "description": "X (Twitter) status link card",
+  "description": "X 推文卡片并跟发公开图片、视频与动图",
   "entry": "main.cjs",
   "test": "test.cjs"
 }
