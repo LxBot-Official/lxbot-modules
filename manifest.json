@@ -303,7 +303,7 @@
       }
     },
     "plugins/bilibili_card": {
-      "version": "a317eafe6c6b8c57bc750d87982d44b167a43ebc91a5531d63e2d114d361d8a7",
+      "version": "3ae808e25aa443bd62e7af179c1be2433645ced18a0bda5c3d5e4d8ca3604044",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -316,8 +316,8 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "408579d8635f7160a36bd69dd068aec69c0e4f92cfaa184113aa307ad73fab7a",
-        "version": "a317eafe6c6b8c57bc750d87982d44b167a43ebc91a5531d63e2d114d361d8a7",
+        "revision": "370019d482a525a199d99893a2133331c2b73e821f1439d27e1d802f795ac434",
+        "version": "3ae808e25aa443bd62e7af179c1be2433645ced18a0bda5c3d5e4d8ca3604044",
         "separate": [
           "LICENSE.lucide",
           "test.cjs"
@@ -326,12 +326,12 @@
       "files": {
         "LICENSE.lucide": "718bb3f0e44153809972abed31839375804bf652",
         "README.md": "247d3ef79d3c4cbccb7de37f789026928edc9775",
-        "main.cjs": "df663ce0e4be8c8c5f63eea894f1ed1ca9728dae",
+        "main.cjs": "966eef53877b98df5420c989c289350f1f0485ab",
         "package-lock.json": "4f4ce175e40e9caffafb170f79d9f47eb6312322",
         "package.json": "7f3156afa5418546236caf1877e9cb48d8547955",
         "plugin.json": "40f39bfb5e166a2edfe9d8294d425167b0564e8f",
         "render_card.js": "c987b5a4541e83cd2a5035e2236e2593a1ef0cc8",
-        "test.cjs": "ccff025ff59aa0c93a1d285b8b5b2e6da8a6a1fc"
+        "test.cjs": "1c84b5ef48614f28658c7129d9e98a2c1a5e8240"
       }
     },
     "plugins/github_card": {
@@ -437,7 +437,7 @@
       }
     },
     "plugins/twitter_card": {
-      "version": "8bd1127528a200839620b9eff86d588f839248aa95bd7c2bd7cdfc7b2204732e",
+      "version": "209b256bf164b5d01339186c6bb273ea09bd68de5f60bde50309549a845bb7e0",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -448,17 +448,17 @@
       ],
       "release": {
         "source": "home",
-        "revision": "23d5c1237fa300457a9c45b826be6b54d355e7d2aef4d386701bd9c8de051fce",
-        "version": "8bd1127528a200839620b9eff86d588f839248aa95bd7c2bd7cdfc7b2204732e",
+        "revision": "8789ae391dd022da328bec2f2e7eb20b25b2cdb51bc44088cd16d2150005f3d8",
+        "version": "209b256bf164b5d01339186c6bb273ea09bd68de5f60bde50309549a845bb7e0",
         "separate": [
           "test.cjs"
         ]
       },
       "files": {
-        "main.cjs": "d2b4e422c38907bb2c4c13a8fd14b82c35528739",
+        "main.cjs": "129a0e8c0e3369bc71e811d1b7b00eb3d234ed8b",
         "plugin.json": "e2c8faa1ad3f4b8649ccc9bf44efed10943a270f",
         "render_card.js": "ca7593c0cea1fd24946b69b24f35d85610204dd9",
-        "test.cjs": "a816e84de15451b5cb856e02bad66d392a453cea"
+        "test.cjs": "8b7dd9bbf7bfd901cfbf06ef2635ccea3ec23299"
       }
     },
     "sandbox": {

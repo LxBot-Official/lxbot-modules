@@ -12,6 +12,65 @@ const DEFAULT_SEEN_FILE = "/tmp/bilibili_card_seen.json";
 const DEFAULT_DEDUP_WINDOW_MS = 120 * 1000;
 const DEFAULT_DEDUP_EXPIRE_MS = 10 * 60 * 1000;
 const STANDALONE_URL_RE = /^<?https?:\/\/\S+>?$/i;
+const DETAIL_BUTTON_LABEL = "查看详情";
+const VALID_BVID_RE = /^BV[a-zA-Z0-9]{10}$/;
+const VALID_AID_RE = /^[1-9][0-9]*$/;
+
+function resolveCardUrl(dataOrResult, fallback = null) {
+  const bvidCandidates = [
+    dataOrResult?.bvid,
+    fallback?.type === "bvid" ? fallback.id : null,
+  ];
+  for (const raw of bvidCandidates) {
+    if (typeof raw === "string") {
+      const trimmed = raw.trim();
+      if (VALID_BVID_RE.test(trimmed)) {
+        return `https://www.bilibili.com/video/${trimmed}`;
+      }
+    }
+  }
+  const aidCandidates = [
+    dataOrResult?.aid,
+    fallback?.type === "aid" ? fallback.id : null,
+  ];
+  for (const raw of aidCandidates) {
+    const str = raw !== null && raw !== undefined ? String(raw).trim() : "";
+    if (VALID_AID_RE.test(str)) {
+      return `https://www.bilibili.com/video/av${str}`;
+    }
+  }
+  const urlCandidates = [dataOrResult?.url, typeof fallback === "string" ? fallback : null];
+  for (const raw of urlCandidates) {
+    if (typeof raw !== "string" || !raw.trim()) continue;
+    try {
+      const u = new URL(raw.trim());
+      const host = u.hostname.toLowerCase();
+      if (u.protocol !== "https:" && u.protocol !== "http:") continue;
+      if (u.username || u.password || u.port) continue;
+      if (["bilibili.com", "www.bilibili.com", "m.bilibili.com"].includes(host)) {
+        const bvMatch = /^\/video\/(BV[a-zA-Z0-9]{10})\/?$/i.exec(u.pathname);
+        if (bvMatch && VALID_BVID_RE.test(bvMatch[1])) {
+          return `https://www.bilibili.com/video/${bvMatch[1]}`;
+        }
+        const avMatch = /^\/video\/av([1-9][0-9]*)\/?$/i.exec(u.pathname);
+        if (avMatch) {
+          return `https://www.bilibili.com/video/av${avMatch[1]}`;
+        }
+      }
+    } catch {
+      // ignore invalid fallback URL
+    }
+  }
+  return "";
+}
+
+function buildCardMessage(result, fallbackUrl = "") {
+  if (!result || result.skipped || !result.path) return undefined;
+  const detailUrl = resolveCardUrl(result, fallbackUrl);
+  return detailUrl
+    ? [h.image(result.path), h.link(DETAIL_BUTTON_LABEL, detailUrl)]
+    : h.image(result.path);
+}
 
 function loadSeenCache(seenFile = DEFAULT_SEEN_FILE) {
   try {
@@ -247,7 +306,7 @@ async function generateCard(
     }
   }
 
-  const videoUrl = `https://www.bilibili.com/video/${data.bvid}`;
+  const videoUrl = resolveCardUrl(data, { type, id }) || `https://www.bilibili.com/video/${data.bvid}`;
   const d = new Date(data.pubdate * 1000);
   const pubDate = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const stat = data.stat || {};
@@ -293,7 +352,7 @@ async function generateCard(
   if (data.aid) keysToRecord.push(`av${data.aid}`);
   recordSeen(seenFile, keysToRecord, nowMs, dedupExpireMs);
 
-  return { skipped: false, path: outPngPath, bvid: data.bvid };
+  return { skipped: false, path: outPngPath, bvid: data.bvid, url: resolveCardUrl(data, { type, id }) };
 }
 
 function apply(ctx, config = {}) {
@@ -307,8 +366,7 @@ function apply(ctx, config = {}) {
 
     const run = async () => {
       const result = await generateCard(targetUrl, config);
-      if (result.skipped || !result.path) return;
-      return h.image(result.path);
+      return buildCardMessage(result, targetUrl);
     };
 
     if (shouldPassthrough(session, text)) {
@@ -325,6 +383,9 @@ module.exports = {
   name: "bilibili_card",
   apply,
   generateCard,
+  resolveCardUrl,
+  buildCardMessage,
+  DETAIL_BUTTON_LABEL,
   resolveUrl,
   extractVideoUrl,
   shouldPassthrough,

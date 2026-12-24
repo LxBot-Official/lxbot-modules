@@ -9,6 +9,9 @@ const { createTestContext } = require("@lxbot/plugin-sdk");
 const bilibiliPlugin = require("./main.cjs");
 const {
   generateCard,
+  resolveCardUrl,
+  buildCardMessage,
+  DETAIL_BUTTON_LABEL,
   resolveUrl,
   formatCount,
   formatDuration,
@@ -68,6 +71,7 @@ test("offline API and image fixture renders OpenGraph card PNG with bundled icon
     requestBuffer: async () => png,
   });
   assert.equal(result.skipped, false);
+  assert.equal(result.url, "https://www.bilibili.com/video/BV1DEMO00001");
   assert.match(result.path, /^\/workspace\/out\/bili_/);
   const bytes = fs.readFileSync(result.path);
   assert.equal(bytes.subarray(1, 4).toString(), "PNG");
@@ -103,6 +107,65 @@ test("extract links from QQ cards and composite messages", () => {
   assert.equal(extractVideoUrl("https://www.bilibili.com:8443/video/BV1DEMO00002"), null);
 });
 
+function assertCardWithDetailButton(message, expectedUrl) {
+  assert.equal(message.text, "");
+  assert.equal(message.elements.length, 2);
+  assert.equal(message.elements[0].type, "image");
+  assert.ok(fs.existsSync(message.elements[0].attrs.path), `Expected image file to exist: ${message.elements[0].attrs.path}`);
+  assert.deepEqual(message.elements[1], {
+    type: "link",
+    attrs: {
+      label: DETAIL_BUTTON_LABEL,
+      url: expectedUrl,
+    },
+  });
+}
+
+test("resolveCardUrl and buildCardMessage normalize Bilibili video URLs and reject unsafe values", () => {
+  assert.equal(DETAIL_BUTTON_LABEL, "查看详情");
+  assert.equal(
+    resolveCardUrl({ bvid: "BV1DEMO00001", aid: 123 }),
+    "https://www.bilibili.com/video/BV1DEMO00001"
+  );
+  assert.equal(
+    resolveCardUrl({ bvid: "../evil", aid: 123456 }),
+    "https://www.bilibili.com/video/av123456"
+  );
+  assert.equal(
+    resolveCardUrl({ bvid: "bad" }, { type: "bvid", id: "BV1DEMO00002" }),
+    "https://www.bilibili.com/video/BV1DEMO00002"
+  );
+  assert.equal(
+    resolveCardUrl({ url: "https://m.bilibili.com/video/av987654?share=1" }),
+    "https://www.bilibili.com/video/av987654"
+  );
+  assert.equal(resolveCardUrl({ bvid: "bad", url: "https://evil.example/video/BV1DEMO00001" }), "");
+  assert.equal(resolveCardUrl({ bvid: "bad", url: "javascript:alert(1)" }), "");
+
+  assert.equal(buildCardMessage({ skipped: true }), undefined);
+  assert.deepEqual(
+    buildCardMessage({
+      skipped: false,
+      path: "/workspace/out/bili_BV1DEMO00001.png",
+      bvid: "BV1DEMO00001",
+      url: "https://www.bilibili.com/video/BV1DEMO00001",
+    }),
+    [
+      { type: "image", attrs: { path: "/workspace/out/bili_BV1DEMO00001.png" } },
+      { type: "link", attrs: { label: "查看详情", url: "https://www.bilibili.com/video/BV1DEMO00001" } },
+    ]
+  );
+  assert.deepEqual(
+    buildCardMessage({
+      skipped: false,
+      path: "/workspace/out/bili_bad.png",
+      bvid: "bad",
+      url: "https://evil.example/x",
+    }),
+    { type: "image", attrs: { path: "/workspace/out/bili_bad.png" } }
+  );
+});
+
 test("Cordis middleware handles standalone consume, nativeShare, mixed/mention background, slash commands and dedup", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "bili-mw-test-"));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
@@ -117,7 +180,8 @@ test("Cordis middleware handles standalone consume, nativeShare, mixed/mention b
     now: () => currentNow,
     requestJson: async (url) => {
       apiCalls += 1;
-      const bvid = /bvid=(BV[a-zA-Z0-9]{10})/.exec(url)?.[1] || "BV1DEMO00001";
+      const bvid = /bvid=(BV[a-zA-Z0-9]{10})/.exec(url)?.[1]
+        || (/aid=998877\b/.test(url) ? "BV1DEMO00003" : "BV1DEMO00001");
       return mockBiliResponse(bvid);
     },
     requestBuffer: async () => png,
@@ -129,7 +193,7 @@ test("Cordis middleware handles standalone consume, nativeShare, mixed/mention b
   const standalone = await harness.message("https://www.bilibili.com/video/BV1DEMO00001");
   assert.equal(standalone.consumed, true);
   assert.equal(standalone.messages.length, 1);
-  assert.equal(standalone.messages[0].elements[0].type, "image");
+  assertCardWithDetailButton(standalone.messages[0], "https://www.bilibili.com/video/BV1DEMO00001");
   assert.equal(apiCalls, 1);
 
   currentNow += 30_000;
@@ -145,13 +209,14 @@ test("Cordis middleware handles standalone consume, nativeShare, mixed/mention b
   );
   assert.equal(shareCard.consumed, true);
   assert.equal(shareCard.messages.length, 1);
+  assertCardWithDetailButton(shareCard.messages[0], "https://www.bilibili.com/video/BV1DEMO00001");
   assert.equal(apiCalls, 2);
 
   const mixed = await harness.message("分享一下 https://www.bilibili.com/video/BV1DEMO00002 很好看");
   assert.equal(mixed.passthrough, true);
   assert.equal(mixed.backgroundCount, 1);
   assert.equal(mixed.messages.length, 1);
-  assert.equal(mixed.messages[0].elements[0].type, "image");
+  assertCardWithDetailButton(mixed.messages[0], "https://www.bilibili.com/video/BV1DEMO00002");
   assert.equal(apiCalls, 3);
 
   const mentioned = await harness.message("https://www.bilibili.com/video/BV1aaBBccDD1", {
@@ -161,7 +226,14 @@ test("Cordis middleware handles standalone consume, nativeShare, mixed/mention b
   assert.equal(mentioned.passthrough, true);
   assert.equal(mentioned.backgroundCount, 1);
   assert.equal(mentioned.messages.length, 1);
+  assertCardWithDetailButton(mentioned.messages[0], "https://www.bilibili.com/video/BV1aaBBccDD1");
   assert.equal(apiCalls, 4);
+
+  const avLink = await harness.message("https://m.bilibili.com/video/av998877");
+  assert.equal(avLink.consumed, true);
+  assert.equal(avLink.messages.length, 1);
+  assertCardWithDetailButton(avLink.messages[0], "https://www.bilibili.com/video/BV1DEMO00003");
+  assert.equal(apiCalls, 5);
 
   const slash = await harness.message("/compact https://www.bilibili.com/video/BV1xxYYzzAA1");
   assert.equal(slash.passthrough, true);
@@ -174,9 +246,10 @@ test("Cordis middleware handles standalone consume, nativeShare, mixed/mention b
   assert.equal(reply.passthrough, true);
   assert.equal(reply.backgroundCount, 0);
   assert.equal(reply.messages.length, 0);
-  assert.equal(apiCalls, 4);
+  assert.equal(apiCalls, 5);
 
   const cache = loadSeenCache(seenFile);
   assert.ok(cache.BV1DEMO00001);
   assert.ok(cache.BV1DEMO00002);
+  assert.ok(cache.BV1DEMO00003);
 });

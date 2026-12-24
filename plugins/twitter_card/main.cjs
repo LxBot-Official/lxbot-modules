@@ -42,6 +42,8 @@ const GIF_TRANSCODE_TIERS = Object.freeze([
   Object.freeze({ maxDim: 320, fps: 10, maxColors: 96, bayerScale: 5 })
 ]);
 const STANDALONE_URL_RE = /^<?https?:\/\/\S+>?$/i;
+const DETAIL_BUTTON_LABEL = '查看详情';
+const VALID_HANDLE_RE = /^[A-Za-z0-9_]{1,20}$/;
 const DEFAULT_IGNORE_CONFIG_PATH = '/workspace/twitter_card/ignore.json';
 const DEFAULT_IGNORED_NAMES = Object.freeze([]);
 const MAX_IGNORE_CONFIG_BYTES = 64 * 1024;
@@ -1117,7 +1119,43 @@ async function generateCard(input, {
   fs.mkdirSync(outDir, { recursive: true });
   const outPngPath = path.join(outDir, `twitter_${payload.id}.png`);
   fs.writeFileSync(outPngPath, rendered.png);
-  return { type: 'image', path: outPngPath, attachments, tweet: payload, reports: rendered.reports };
+  const url = resolveCardUrl(payload, targetUrl);
+  return { type: 'image', path: outPngPath, url, attachments, tweet: payload, reports: rendered.reports };
+}
+
+function resolveCardUrl(tweetOrResult, fallbackUrl = '') {
+  const tweet = tweetOrResult?.tweet || tweetOrResult;
+  const id = statusId(tweet?.id);
+  const rawHandle = String(tweet?.authorHandle || '').trim().replace(/^@+/, '');
+  if (id) {
+    if (VALID_HANDLE_RE.test(rawHandle) && rawHandle.toLowerCase() !== 'i') {
+      return `https://x.com/${rawHandle}/status/${id}`;
+    }
+    const parsedFallback = extractTweetUrl(fallbackUrl || tweetOrResult?.url || '');
+    if (parsedFallback) {
+      const m = new URL(parsedFallback).pathname.match(STATUS_PATH_RE);
+      const fallbackUser = m?.[1] && m[1].toLowerCase() !== 'i' ? m[1] : 'i';
+      return `https://x.com/${fallbackUser}/status/${id}`;
+    }
+    return `https://x.com/i/status/${id}`;
+  }
+  return extractTweetUrl(tweetOrResult?.url || '') || extractTweetUrl(fallbackUrl || '') || '';
+}
+
+function buildCardMessage(result, fallbackUrl = '') {
+  if (!result || result.type !== 'image' || !result.path) return undefined;
+  const detailUrl = resolveCardUrl(result, fallbackUrl);
+  const media = [];
+  const seen = new Set();
+  for (const attachment of result.attachments || []) {
+    if (!attachment?.path || seen.has(attachment.path)) continue;
+    seen.add(attachment.path);
+    media.push(attachment.type === 'video' ? h.video(attachment.path) : h.image(attachment.path));
+  }
+  // One result contains the card image, a single detail link button (when valid), and verified attachments.
+  return detailUrl
+    ? [h.image(result.path), h.link(DETAIL_BUTTON_LABEL, detailUrl), ...media]
+    : [h.image(result.path), ...media];
 }
 
 function normalizeStringList(values) {
@@ -1251,16 +1289,7 @@ function apply(ctx, config = {}) {
     const run = async () => {
       try {
         const result = await generateCard({ url: targetUrl }, config);
-        if (result.type !== 'image' || !result.path) return;
-        const media = [];
-        const seen = new Set();
-        for (const attachment of result.attachments || []) {
-          if (!attachment?.path || seen.has(attachment.path)) continue;
-          seen.add(attachment.path);
-          media.push(attachment.type === 'video' ? h.video(attachment.path) : h.image(attachment.path));
-        }
-        // One result contains exactly one card followed by the verified attachments.
-        return [h.image(result.path), ...media];
+        return buildCardMessage(result, targetUrl);
       } catch (err) {
         if (err?.isSensitive) {
           logger.info('Skipped sensitive tweet:', targetUrl);
@@ -1284,6 +1313,9 @@ module.exports = {
   name: 'twitter_card',
   apply,
   generateCard,
+  resolveCardUrl,
+  buildCardMessage,
+  DETAIL_BUTTON_LABEL,
   transcodeMp4ToGif,
   buildGifFilterGraph,
   isGifBuffer,
