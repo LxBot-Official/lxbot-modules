@@ -303,7 +303,7 @@
       }
     },
     "plugins/bilibili_card": {
-      "version": "a317eafe6c6b8c57bc750d87982d44b167a43ebc91a5531d63e2d114d361d8a7",
+      "version": "96620926b1e435429171b89e18862bbfd5dcea6994af27cc4bdd50bc0eda4f62",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -331,7 +331,7 @@
         "package.json": "7f3156afa5418546236caf1877e9cb48d8547955",
         "plugin.json": "40f39bfb5e166a2edfe9d8294d425167b0564e8f",
         "render_card.js": "c987b5a4541e83cd2a5035e2236e2593a1ef0cc8",
-        "test.cjs": "ccff025ff59aa0c93a1d285b8b5b2e6da8a6a1fc"
+        "test.cjs": "1c84b5ef48614f28658c7129d9e98a2c1a5e8240"
       }
     },
     "plugins/github_card": {
