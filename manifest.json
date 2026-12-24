@@ -255,20 +255,6 @@
         "test.cjs": "88df45798f398e3178a59b8a07201ce645c02c7b"
       }
     },
-    "groups/atlas/plugins/twitter_media_card": {
-      "version": "fe6a79d9bb6d5261581f3f03ab268d2e1461d5e410ae0d2ff8e7d4e5cda15d2b",
-      "release": {
-        "source": "standalone",
-        "revision": "9b17da21c0134fd82fc6498dfe8c49dfdbb59f19f0b9f08d8f7f9d802138a09d",
-        "version": "fe6a79d9bb6d5261581f3f03ab268d2e1461d5e410ae0d2ff8e7d4e5cda15d2b"
-      },
-      "files": {
-        "main.cjs": "8f65efc43a6f950a7c3bd3ae3e056cdbff0c8659",
-        "plugin.json": "fdb5b1a6bdd73e1968b8519f4f156db694527e71",
-        "render_card.js": "cf02576f4f2f7e58048bdeaaad0924dd6a98b966",
-        "test.cjs": "2c228943531c574a479c1dc5c533856d09c32928"
-      }
-    },
     "groups/atlas/plugins/what_to_eat": {
       "version": "36e4d2a4f910f93d5f43b2cec7b6646126f9941cc6546f00b4ebd72f928dd232",
       "release": {
