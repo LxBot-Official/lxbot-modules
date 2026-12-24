@@ -7,7 +7,7 @@ const http = require('http');
 const sharp = require('sharp');
 
 const { h } = require('@lxbot/plugin-sdk');
-const { renderCard, translationText } = require('./render_card');
+const { renderCard, translationText, disposeRenderers } = require('./render_card');
 
 const ALLOWED_HOSTS = new Set([
   'x.com',
@@ -976,6 +976,9 @@ function shouldPassthrough(session, text) {
 
 function apply(ctx, config = {}) {
   const logger = ctx.logger('twitter_media_card');
+  ctx.on('dispose', () => {
+    disposeRenderers();
+  });
   ctx.middleware(async (session, next) => {
     if (session.replyTo) return next();
     const text = (session.content || '').trim();
