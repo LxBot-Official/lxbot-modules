@@ -179,8 +179,8 @@ test('SFW single-page & multi-page artworks resolve /pages fallback and render c
   assert.equal(apiCalls.length, 2, 'Should fall back to /pages when anonymous urls fields are all null');
   assert.equal(res.card.restricted, false);
   assert.equal(res.card.pageCount, 3);
-  assert.equal(res.width, 1280, 'Expected 640 CSS px * 2 DPR = 1280px');
-  assert.ok(res.height >= 1200 && res.height <= 2200, `Unexpected card height: ${res.height}`);
+  assert.equal(res.width, 1440, 'Expected 720 CSS px * 2 DPR = 1440px');
+  assert.ok(res.height >= 1300 && res.height <= 2300, `Unexpected card height: ${res.height}`);
   assert.ok(fs.existsSync(res.path));
 
   const html = plugin.buildCardHtml(res.card, { preview: res.preview, avatarDataUri: null });
@@ -188,6 +188,7 @@ test('SFW single-page & multi-page artworks resolve /pages fallback and render c
   assert.ok(html.includes('px-avatar-fallback'), 'Missing avatar should render initial monogram');
   assert.ok(html.includes('原创'), 'Chinese tag translation should be displayed');
   assert.ok(html.includes('2026-08-15 14:30'), 'Publish date should be formatted in UTC+8');
+  assert.ok(html.includes('3000 × 3000'), 'Artwork dimensions should appear in author meta row');
 
   // Single-page SFW artwork with direct urls.regular -> no /pages lookup and no multi-page badge
   const singleApiCalls = [];
@@ -219,7 +220,7 @@ test('SFW single-page & multi-page artworks resolve /pages fallback and render c
       renderCard: async (card, opts) => ({
         png: Buffer.from('PNG_SINGLE'),
         html: plugin.buildCardHtml(card, opts),
-        width: 1280,
+        width: 1440,
         height: 1800
       })
     }
@@ -237,7 +238,7 @@ test('chooseMediaLayout selects natural, framed-tall, and framed-wide modes clea
   assert.equal(plugin.chooseMediaLayout({ width: 2400, height: 800 }), 'framed-wide');
 });
 
-test('R-18, R-18G, and restricted artworks NEVER download images and render frosted placeholder cards', async t => {
+test('R-18, R-18G, and restricted artworks NEVER download images and render compact safety notice cards', async t => {
   const outDir = makeTempDir(t, 'pixiv-r18-');
   let bufferCalls = 0;
   let pagesCalls = 0;
@@ -260,6 +261,7 @@ test('R-18, R-18G, and restricted artworks NEVER download images and render fros
             userId: '991122',
             userName: '画师B',
             xRestrict: 1,
+            aiType: 2,
             pageCount: 2,
             width: 2048,
             height: 2048,
@@ -283,13 +285,15 @@ test('R-18, R-18G, and restricted artworks NEVER download images and render fros
   assert.equal(r18.url, 'https://www.pixiv.net/artworks/80000001');
   assert.equal(r18.card.restricted, true);
   assert.equal(r18.card.restriction, 'R-18');
-  assert.equal(r18.width, 1280);
-  assert.ok(r18.height >= 700 && r18.height <= 1400);
+  assert.equal(r18.width, 1440);
+  assert.ok(r18.height >= 600 && r18.height <= 1100, `Expected compact R-18 card height, got ${r18.height}`);
   assert.equal(bufferCalls, 0, 'Must never fetch any image for R-18 artwork');
   assert.equal(pagesCalls, 0, 'Must never fetch /pages for R-18 artwork');
   const r18Html = plugin.buildCardHtml(r18.card);
   assert.ok(r18Html.includes('px-restricted-stage--r18'));
   assert.ok(r18Html.includes('共 2 页'));
+  assert.ok(r18Html.includes('px-restricted-chip'));
+  assert.ok(r18Html.includes('>AI<'));
   assert.ok(!r18Html.includes('should-never-be-fetched'));
 
   // 2) R-18G (xRestrict: 2)
@@ -315,8 +319,8 @@ test('R-18, R-18G, and restricted artworks NEVER download images and render fros
       renderCard: async card => ({
         png: Buffer.from('PNG_R18G'),
         html: plugin.buildCardHtml(card),
-        width: 1280,
-        height: 980
+        width: 1440,
+        height: 820
       })
     }
   );
@@ -346,8 +350,8 @@ test('R-18, R-18G, and restricted artworks NEVER download images and render fros
       renderCard: async card => ({
         png: Buffer.from('PNG_LIMITED'),
         html: plugin.buildCardHtml(card),
-        width: 1280,
-        height: 920
+        width: 1440,
+        height: 760
       })
     }
   );
@@ -372,8 +376,8 @@ test('R-18, R-18G, and restricted artworks NEVER download images and render fros
       renderCard: async card => ({
         png: Buffer.from('PNG_403'),
         html: plugin.buildCardHtml(card),
-        width: 1280,
-        height: 880
+        width: 1440,
+        height: 620
       })
     }
   );
