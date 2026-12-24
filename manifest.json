@@ -303,7 +303,7 @@
       }
     },
     "plugins/bilibili_card": {
-      "version": "96620926b1e435429171b89e18862bbfd5dcea6994af27cc4bdd50bc0eda4f62",
+      "version": "3ae808e25aa443bd62e7af179c1be2433645ced18a0bda5c3d5e4d8ca3604044",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -316,8 +316,8 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "408579d8635f7160a36bd69dd068aec69c0e4f92cfaa184113aa307ad73fab7a",
-        "version": "a317eafe6c6b8c57bc750d87982d44b167a43ebc91a5531d63e2d114d361d8a7",
+        "revision": "370019d482a525a199d99893a2133331c2b73e821f1439d27e1d802f795ac434",
+        "version": "3ae808e25aa443bd62e7af179c1be2433645ced18a0bda5c3d5e4d8ca3604044",
         "separate": [
           "LICENSE.lucide",
           "test.cjs"
@@ -326,7 +326,7 @@
       "files": {
         "LICENSE.lucide": "718bb3f0e44153809972abed31839375804bf652",
         "README.md": "247d3ef79d3c4cbccb7de37f789026928edc9775",
-        "main.cjs": "df663ce0e4be8c8c5f63eea894f1ed1ca9728dae",
+        "main.cjs": "966eef53877b98df5420c989c289350f1f0485ab",
         "package-lock.json": "4f4ce175e40e9caffafb170f79d9f47eb6312322",
         "package.json": "7f3156afa5418546236caf1877e9cb48d8547955",
         "plugin.json": "40f39bfb5e166a2edfe9d8294d425167b0564e8f",
