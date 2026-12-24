@@ -7,6 +7,8 @@ const { icon } = require('./icons.cjs');
 const { CARD_WIDTH, CARD_CSS } = require('./styles.cjs');
 const { formatCount } = require('./api.cjs');
 
+const KANA_RE = /[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF]/;
+
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
   '/opt/lxbot/artifacts/browser/chrome-linux64/chrome',
@@ -32,6 +34,10 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
+function langAttr(text) {
+  return KANA_RE.test(String(text || '')) ? ' lang="ja"' : '';
+}
+
 function authorInitial(name) {
   const cleaned = String(name || '').trim();
   if (!cleaned) return 'P';
@@ -51,19 +57,18 @@ function chooseMediaLayout(preview) {
 function renderCornerBadges(card) {
   const leftPills = [];
   if (card.illustType === 2) {
-    leftPills.push(`<span class="px-glass-pill">${icon('play', { size: 11 })}<span>动图</span></span>`);
+    leftPills.push(`<span class="px-overlay-pill">${icon('play', { size: 10 })}<span>动图</span></span>`);
   } else if (card.illustType === 1) {
-    leftPills.push('<span class="px-glass-pill"><span>漫画</span></span>');
+    leftPills.push('<span class="px-overlay-pill"><span>漫画</span></span>');
   }
   if (card.aiType === 2) {
-    leftPills.push(`<span class="px-glass-pill px-glass-pill--ai">${icon('sparkles', { size: 12 })}<span>AI</span></span>`);
+    leftPills.push(`<span class="px-overlay-pill px-overlay-pill--ai">${icon('sparkles', { size: 11.5 })}<span>AI</span></span>`);
   }
 
   const rightPills = [];
   const pageCount = Math.max(1, Number(card.pageCount) || 1);
   if (pageCount > 1) {
-    const label = card.restricted ? `共 ${pageCount} 页` : `1 / ${pageCount} 页`;
-    rightPills.push(`<span class="px-glass-pill">${icon('layers', { size: 13 })}<span>${escapeHtml(label)}</span></span>`);
+    rightPills.push(`<span class="px-overlay-pill">${icon('layers', { size: 12.5 })}<span>1 / ${pageCount} 页</span></span>`);
   }
 
   return [
@@ -72,9 +77,24 @@ function renderCornerBadges(card) {
   ].join('');
 }
 
-function renderMediaStage(card, preview) {
-  const badges = renderCornerBadges(card);
+function renderRestrictedChips(card) {
+  const chips = [];
+  if (card.illustType === 2) {
+    chips.push(`<span class="px-restricted-chip">${icon('play', { size: 10 })}<span>动图</span></span>`);
+  } else if (card.illustType === 1) {
+    chips.push('<span class="px-restricted-chip"><span>漫画</span></span>');
+  }
+  if (card.aiType === 2) {
+    chips.push(`<span class="px-restricted-chip">${icon('sparkles', { size: 11.5 })}<span>AI</span></span>`);
+  }
+  const pageCount = Math.max(1, Number(card.pageCount) || 1);
+  if (pageCount > 1) {
+    chips.push(`<span class="px-restricted-chip">${icon('layers', { size: 12.5 })}<span>共 ${pageCount} 页</span></span>`);
+  }
+  return chips.length ? `<div class="px-restricted-chips">${chips.join('')}</div>` : '';
+}
 
+function renderMediaStage(card, preview) {
   if (card.restricted) {
     const kind = card.restrictKind || (
       card.restriction === 'R-18G' ? 'r18g' : (card.restriction === 'R-18' ? 'r18' : 'limited')
@@ -89,22 +109,24 @@ function renderMediaStage(card, preview) {
           : '该作品需要登录或作者权限才能查看预览图'
     );
     const badgeIcon = kind === 'limited'
-      ? icon('lock', { size: 19 })
-      : icon('shieldAlert', { size: 20 });
+      ? icon('lock', { size: 20 })
+      : kind === 'r18g'
+        ? icon('shieldAlert', { size: 21 })
+        : icon('eyeOff', { size: 21 });
 
     return `
     <div class="px-restricted-stage px-restricted-stage--${escapeHtml(kind)}">
-      <div class="px-restricted-orb px-restricted-orb--1"></div>
-      <div class="px-restricted-orb px-restricted-orb--2"></div>
-      ${badges}
-      <div class="px-restricted-panel">
-        <div class="px-restricted-head">
-          <span class="px-restricted-icon">${badgeIcon}</span>
-          <span class="px-restricted-badge px-restricted-badge--${escapeHtml(kind)}">${escapeHtml(label)}</span>
+      <div class="px-restricted-main">
+        <span class="px-restricted-icon">${badgeIcon}</span>
+        <div class="px-restricted-copy">
+          <div class="px-restricted-head">
+            <span class="px-restricted-badge px-restricted-badge--${escapeHtml(kind)}">${escapeHtml(label)}</span>
+            <span class="px-restricted-title">${escapeHtml(headline)}</span>
+          </div>
+          <div class="px-restricted-desc">${escapeHtml(desc)}</div>
         </div>
-        <div class="px-restricted-title">${escapeHtml(headline)}</div>
-        <div class="px-restricted-desc">${escapeHtml(desc)}</div>
       </div>
+      ${renderRestrictedChips(card)}
     </div>`;
   }
 
@@ -112,6 +134,7 @@ function renderMediaStage(card, preview) {
     throw new Error('Cannot render artwork card without verified preview image');
   }
 
+  const badges = renderCornerBadges(card);
   const layout = chooseMediaLayout(preview);
   if (layout === 'natural') {
     return `
@@ -123,8 +146,6 @@ function renderMediaStage(card, preview) {
 
   return `
   <div class="px-media px-media--framed px-media--${layout}">
-    <img class="px-media-backdrop" src="${preview.dataUri}" alt="" />
-    <div class="px-media-veil"></div>
     <img class="px-artwork" src="${preview.dataUri}" alt="" />
     ${badges}
   </div>`;
@@ -146,9 +167,9 @@ function renderTags(card) {
   const pills = shown.map(item => {
     const restrictedCls = item.isRestrictedTag ? ' px-tag--restricted' : '';
     const zhSpan = item.translation && !item.isRestrictedTag
-      ? `<span class="px-tag-zh">${escapeHtml(item.translation)}</span>`
+      ? `<span class="px-tag-zh" lang="zh-CN">${escapeHtml(item.translation)}</span>`
       : '';
-    return `<span class="px-tag${restrictedCls}"><span class="px-tag-hash">#</span><span class="px-tag-name">${escapeHtml(item.name)}</span>${zhSpan}</span>`;
+    return `<span class="px-tag${restrictedCls}"><span class="px-tag-hash">#</span><span class="px-tag-name"${langAttr(item.name)}>${escapeHtml(item.name)}</span>${zhSpan}</span>`;
   });
 
   if (restCount > 0) {
@@ -159,32 +180,36 @@ function renderTags(card) {
 }
 
 function renderAuthorRow(card, avatarDataUri) {
+  const authorName = card.authorName || '未知画师';
   const avatarHtml = avatarDataUri
     ? `<img class="px-avatar" src="${avatarDataUri}" alt="" />`
-    : `<div class="px-avatar-fallback">${escapeHtml(authorInitial(card.authorName))}</div>`;
+    : `<div class="px-avatar-fallback"${langAttr(authorName)}>${escapeHtml(authorInitial(authorName))}</div>`;
 
   const uidHtml = card.authorId
-    ? `<div class="px-author-uid">UID ${escapeHtml(card.authorId)}</div>`
+    ? `<span class="px-author-uid">UID ${escapeHtml(card.authorId)}</span>`
     : '';
 
-  const metaItems = [];
+  const metaParts = [];
   if (card.createDateText) {
-    metaItems.push(`<span class="px-meta-item">${icon('clock', { size: 12.5 })}<span>${escapeHtml(card.createDateText)}</span></span>`);
+    metaParts.push(`<span>${escapeHtml(card.createDateText)}</span>`);
   }
   if (card.width > 0 && card.height > 0) {
-    metaItems.push(`<span class="px-meta-item">${icon('maximize', { size: 12 })}<span>${card.width} × ${card.height}</span></span>`);
+    metaParts.push(`<span>${card.width} × ${card.height}</span>`);
   }
+  const metaHtml = metaParts.length
+    ? `<div class="px-meta-right">${metaParts.join('<span class="px-meta-sep">·</span>')}</div>`
+    : '';
 
   return `
   <div class="px-author-row">
     <div class="px-author-left">
       ${avatarHtml}
-      <div class="px-author-info">
-        <div class="px-author-name">${escapeHtml(card.authorName || '未知画师')}</div>
+      <div class="px-author-identity">
+        <span class="px-author-name"${langAttr(authorName)}>${escapeHtml(authorName)}</span>
         ${uidHtml}
       </div>
     </div>
-    ${metaItems.length ? `<div class="px-meta-right">${metaItems.join('')}</div>` : ''}
+    ${metaHtml}
   </div>`;
 }
 
@@ -201,13 +226,13 @@ function renderStats(card) {
   }
 
   const items = [
-    `<span class="px-stat px-stat--bookmark">${icon('heart', { size: 15 })}<strong>${escapeHtml(formatCount(stats.bookmarks ?? 0))}</strong></span>`,
-    `<span class="px-stat px-stat--like">${icon('like', { size: 15 })}<strong>${escapeHtml(formatCount(stats.likes ?? 0))}</strong></span>`,
-    `<span class="px-stat px-stat--view">${icon('eye', { size: 15 })}<strong>${escapeHtml(formatCount(stats.views ?? 0))}</strong></span>`
+    `<span class="px-stat px-stat--bookmark">${icon('heart', { size: 15.5 })}<strong>${escapeHtml(formatCount(stats.bookmarks ?? 0))}</strong></span>`,
+    `<span class="px-stat px-stat--like">${icon('like', { size: 15.5 })}<strong>${escapeHtml(formatCount(stats.likes ?? 0))}</strong></span>`,
+    `<span class="px-stat px-stat--view">${icon('eye', { size: 15.5 })}<strong>${escapeHtml(formatCount(stats.views ?? 0))}</strong></span>`
   ];
 
   if (Number(stats.comments) > 0) {
-    items.push(`<span class="px-stat px-stat--comment">${icon('comment', { size: 14.5 })}<strong>${escapeHtml(formatCount(stats.comments))}</strong></span>`);
+    items.push(`<span class="px-stat px-stat--comment">${icon('comment', { size: 15 })}<strong>${escapeHtml(formatCount(stats.comments))}</strong></span>`);
   }
 
   return `<div class="px-stats">${items.join('')}</div>`;
@@ -215,11 +240,10 @@ function renderStats(card) {
 
 function buildCardHtml(card, { preview = null, avatarDataUri = null } = {}) {
   const mediaHtml = renderMediaStage(card, preview);
-  const inlineBadge = card.restricted
-    ? `<span class="px-inline-badge px-inline-badge--${escapeHtml(card.restrictKind || 'limited')}">${escapeHtml(card.restriction || '受限内容')}</span>`
-    : '';
-  const descHtml = card.description
-    ? `<div class="px-desc">${escapeHtml(card.description.replace(/\s*\n\s*/g, ' '))}</div>`
+  const titleText = card.title || `Pixiv 作品 #${card.id}`;
+  const descText = card.description ? card.description.replace(/\s*\n\s*/g, ' ').trim() : '';
+  const descHtml = descText
+    ? `<div class="px-desc"${langAttr(descText)}>${escapeHtml(descText)}</div>`
     : '';
 
   return `<!DOCTYPE html>
@@ -232,12 +256,11 @@ function buildCardHtml(card, { preview = null, avatarDataUri = null } = {}) {
 <div id="pixiv-card">
   ${mediaHtml}
   <div class="px-body">
-    <div class="px-title-row">
-      <div class="px-title">${escapeHtml(card.title || `Pixiv 作品 #${card.id}`)}</div>
-      ${inlineBadge}
-    </div>
     ${renderAuthorRow(card, avatarDataUri)}
-    ${descHtml}
+    <div class="px-text-block">
+      <div class="px-title"${langAttr(titleText)}>${escapeHtml(titleText)}</div>
+      ${descHtml}
+    </div>
     ${renderTags(card)}
   </div>
   <div class="px-footer">
@@ -349,6 +372,7 @@ module.exports = {
   CARD_WIDTH,
   resolveChromeExecutable,
   escapeHtml,
+  langAttr,
   authorInitial,
   chooseMediaLayout,
   buildCardHtml,
