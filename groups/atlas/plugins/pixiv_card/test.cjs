@@ -175,6 +175,7 @@ test('SFW single-page & multi-page artworks resolve /pages fallback and render c
   );
 
   assert.equal(res.type, 'image');
+  assert.equal(res.url, 'https://www.pixiv.net/artworks/70000001');
   assert.equal(apiCalls.length, 2, 'Should fall back to /pages when anonymous urls fields are all null');
   assert.equal(res.card.restricted, false);
   assert.equal(res.card.pageCount, 3);
@@ -279,6 +280,7 @@ test('R-18, R-18G, and restricted artworks NEVER download images and render fros
   );
 
   assert.equal(r18.type, 'image');
+  assert.equal(r18.url, 'https://www.pixiv.net/artworks/80000001');
   assert.equal(r18.card.restricted, true);
   assert.equal(r18.card.restriction, 'R-18');
   assert.equal(r18.width, 1280);
@@ -423,6 +425,51 @@ test('SFW image download failure degrades cleanly to text summary without sendin
   assert.match(res.text, /https:\/\/www\.pixiv\.net\/artworks\/90000001/);
 });
 
+function assertCardWithDetailButton(message, expectedUrl) {
+  assert.equal(message.text, '');
+  assert.equal(message.elements.length, 2);
+  assert.equal(message.elements[0].type, 'image');
+  assert.ok(fs.existsSync(message.elements[0].attrs.path), `Expected image file to exist: ${message.elements[0].attrs.path}`);
+  assert.deepEqual(message.elements[1], {
+    type: 'link',
+    attrs: {
+      label: plugin.DETAIL_BUTTON_LABEL,
+      url: expectedUrl
+    }
+  });
+}
+
+test('resolveCardUrl and buildCardMessage normalize Pixiv artwork URLs and reject unsafe values', () => {
+  assert.equal(plugin.DETAIL_BUTTON_LABEL, '查看详情');
+  assert.equal(
+    plugin.resolveCardUrl({ id: '12345678', url: 'https://www.pixiv.net/en/artworks/12345678?ref=share' }),
+    'https://www.pixiv.net/artworks/12345678'
+  );
+  assert.equal(
+    plugin.resolveCardUrl({ id: '98765432', url: 'javascript:alert(1)' }),
+    'https://www.pixiv.net/artworks/98765432'
+  );
+  assert.equal(
+    plugin.resolveCardUrl({ id: 'bad', url: 'https://evil.example/artworks/12345' }, { id: '556677', url: 'https://www.pixiv.net/artworks/556677' }),
+    'https://www.pixiv.net/artworks/556677'
+  );
+  assert.equal(plugin.resolveCardUrl({ id: '../evil', url: 'https://evil.example/1' }), '');
+
+  assert.equal(plugin.buildCardMessage({ type: 'text', text: 'fallback' }), undefined);
+  assert.deepEqual(
+    plugin.buildCardMessage({ type: 'image', path: '/workspace/out/pixiv_card_12345.png', url: 'https://www.pixiv.net/artworks/12345' }),
+    [
+      { type: 'image', attrs: { path: '/workspace/out/pixiv_card_12345.png' } },
+      { type: 'link', attrs: { label: '查看详情', url: 'https://www.pixiv.net/artworks/12345' } }
+    ]
+  );
+  // Safe fallback to plain image when no valid Pixiv URL can be constructed
+  assert.deepEqual(
+    plugin.buildCardMessage({ type: 'image', path: '/workspace/out/pixiv_card_bad.png', url: 'https://evil.example/x' }),
+    { type: 'image', attrs: { path: '/workspace/out/pixiv_card_bad.png' } }
+  );
+});
+
 test('Cordis middleware handles standalone link, passthrough, QQ native share, 404 errors, and dedup', async t => {
   const outDir = makeTempDir(t, 'pixiv-mw-');
   const artworkJpeg = await createSyntheticJpeg(600, 450);
@@ -471,11 +518,11 @@ test('Cordis middleware handles standalone link, passthrough, QQ native share, 4
     }
   });
 
-  // 1) Standalone URL -> consumed & returns image
+  // 1) Standalone URL -> consumed & returns image + detail link button
   const r1 = await ctx.message('https://www.pixiv.net/artworks/101010');
   assert.equal(r1.consumed, true);
   assert.equal(r1.messages.length, 1);
-  assert.equal(r1.messages[0].elements[0].type, 'image');
+  assertCardWithDetailButton(r1.messages[0], 'https://www.pixiv.net/artworks/101010');
   assert.equal(fetchCount, 1);
 
   // 2) Duplicate within dedup window -> consumed silently, no extra fetch or message
@@ -485,19 +532,25 @@ test('Cordis middleware handles standalone link, passthrough, QQ native share, 4
   assert.equal(rDup.messages.length, 0);
   assert.equal(fetchCount, 1);
 
-  // 3) Mixed message -> passthrough + background send
+  // 3) Mixed message -> passthrough + background send (locale URL normalized to canonical artwork URL)
   const rMixed = await ctx.message('这张画真好看 https://www.pixiv.net/en/artworks/202020 大家看');
   assert.equal(rMixed.passthrough, true);
   assert.equal(rMixed.backgroundCount, 1);
   assert.equal(fetchCount, 2);
-  assert.equal(rMixed.messages[0].elements[0].type, 'image');
+  assertCardWithDetailButton(rMixed.messages[0], 'https://www.pixiv.net/artworks/202020');
   assert.ok(ctx.sent.some(msg => msg.elements?.[0]?.type === 'image'));
 
-  // 4) QQ native share -> consumed and returns image
+  // 4) QQ native share -> consumed and returns image + detail link button
   const rShare = await ctx.message('jump_url=https://www.pixiv.net/artworks/303030', { nativeShare: true });
   assert.equal(rShare.consumed, true);
   assert.equal(rShare.messages.length, 1);
-  assert.equal(rShare.messages[0].elements[0].type, 'image');
+  assertCardWithDetailButton(rShare.messages[0], 'https://www.pixiv.net/artworks/303030');
+
+  // 4b) Legacy URL format -> canonical artwork detail button
+  const rLegacy = await ctx.message('https://touch.pixiv.net/member_illust.php?mode=medium&illust_id=313131');
+  assert.equal(rLegacy.consumed, true);
+  assert.equal(rLegacy.messages.length, 1);
+  assertCardWithDetailButton(rLegacy.messages[0], 'https://www.pixiv.net/artworks/313131');
 
   // 5) 404 standalone -> clean Chinese error reply, does not poison dedup cache
   const r404 = await ctx.message('https://www.pixiv.net/artworks/404404');

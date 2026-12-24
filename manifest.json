@@ -176,20 +176,20 @@
       }
     },
     "groups/atlas/plugins/pixiv_card": {
-      "version": "b0e628618b767a4b48ede3935639bc8edff83e47f14b29642e2fc2e457e35199",
+      "version": "b0e5e83f207d1a2c173fc13ac64741cb7fe04b4b96bd3b81ff6051a42708eb7f",
       "release": {
         "source": "standalone",
-        "revision": "4d6093682b01e6c5eb87bc28a9d0a85359663095f5f864406f7cf27e2bd48cf5",
-        "version": "b0e628618b767a4b48ede3935639bc8edff83e47f14b29642e2fc2e457e35199"
+        "revision": "3490f4ef44c882a90ffd6e577c389a020664aa9a323258951dcd68c23cfcff2a",
+        "version": "b0e5e83f207d1a2c173fc13ac64741cb7fe04b4b96bd3b81ff6051a42708eb7f"
       },
       "files": {
         "api.cjs": "82b4b28a82ffe9087888e3fac46da77b065ba62b",
         "icons.cjs": "9f66fb876db8d65153d0e54721c3460d58b7c9e1",
-        "main.cjs": "54f683aa069f639d1b9fa262b3c08968484f9df0",
+        "main.cjs": "6611733f033c86cf39f3744a4fb4901435657a95",
         "plugin.json": "be2e98285c3d8d3cd1dd3eae737e4081778fdcb2",
         "render_card.cjs": "e86d472d91a23fc093939ee37a082c75d4aab92c",
         "styles.cjs": "95072a0495c0204ef79eb996fc50b7850431aa92",
-        "test.cjs": "2e2a64c2dbb15db8a5166edb3e04338134fe6964",
+        "test.cjs": "c35a6389c6969cb08cf41b01d0227e072b7ce4d8",
         "url.cjs": "2cb0979edd1f1b44f365960758ae8a72c65fcf24"
       }
     },

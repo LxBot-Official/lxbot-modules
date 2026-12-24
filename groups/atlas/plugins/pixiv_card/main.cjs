@@ -12,6 +12,29 @@ const renderer = require('./render_card.cjs');
 const DEFAULT_OUT_DIR = '/workspace/out';
 const DEFAULT_DEDUP_WINDOW_MS = 90 * 1000;
 const STANDALONE_URL_RE = /^<?https?:\/\/\S+>?$/i;
+const DETAIL_BUTTON_LABEL = '查看详情';
+const PIXIV_ID_RE = /^\d{1,12}$/;
+
+function resolveCardUrl(card, fallbackTarget = null) {
+  const candidates = [card?.url, fallbackTarget?.url];
+  for (const candidate of candidates) {
+    const parsed = urlUtils.parsePixivUrl(candidate);
+    if (parsed) return parsed.url;
+  }
+  const rawId = String(card?.id || fallbackTarget?.id || '').trim();
+  if (PIXIV_ID_RE.test(rawId)) {
+    return `https://www.pixiv.net/artworks/${rawId}`;
+  }
+  return '';
+}
+
+function buildCardMessage(result, fallbackTarget = null) {
+  if (!result || result.type !== 'image' || !result.path) return undefined;
+  const detailUrl = resolveCardUrl({ id: result.card?.id, url: result.url || result.card?.url }, fallbackTarget);
+  return detailUrl
+    ? [h.image(result.path), h.link(DETAIL_BUTTON_LABEL, detailUrl)]
+    : h.image(result.path);
+}
 
 function writeAtomic(filePath, bytes) {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -78,6 +101,7 @@ async function generateCard(input, {
   return {
     type: 'image',
     path: finalPath,
+    url: resolveCardUrl(card, target),
     width: rendered.width,
     height: rendered.height,
     card,
@@ -136,7 +160,7 @@ function apply(ctx, config = {}) {
         const result = await generateCard({ url: target.url }, config);
         dedup.commit(target.id);
         if (result.type === 'image' && result.path) {
-          return h.image(result.path);
+          return buildCardMessage(result, target);
         }
         if (result.type === 'text' && result.text) {
           return result.text;
@@ -166,6 +190,9 @@ module.exports = {
   name: 'pixiv_card',
   apply,
   generateCard,
+  resolveCardUrl,
+  buildCardMessage,
+  DETAIL_BUTTON_LABEL,
   shouldPassthrough,
   formatErrorReply,
   // Re-export module helpers for clarity and unit testing
