@@ -437,7 +437,7 @@
       }
     },
     "plugins/twitter_card": {
-      "version": "8bd1127528a200839620b9eff86d588f839248aa95bd7c2bd7cdfc7b2204732e",
+      "version": "5d2e0fec699f935cb5991b1a65f743f1a363e91472bed90399e4dc568fc54f59",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -458,7 +458,7 @@
         "main.cjs": "d2b4e422c38907bb2c4c13a8fd14b82c35528739",
         "plugin.json": "e2c8faa1ad3f4b8649ccc9bf44efed10943a270f",
         "render_card.js": "ca7593c0cea1fd24946b69b24f35d85610204dd9",
-        "test.cjs": "a816e84de15451b5cb856e02bad66d392a453cea"
+        "test.cjs": "8b7dd9bbf7bfd901cfbf06ef2635ccea3ec23299"
       }
     },
     "sandbox": {

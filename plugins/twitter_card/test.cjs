@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const sharp = require('sharp');
+const { createTestContext } = require('@lxbot/plugin-sdk');
+const twitterPlugin = require('./main.cjs');
 const {
   formatCount,
   formatDuration,
@@ -14,6 +16,9 @@ const {
   normalizeTweetPayload,
   translateTweetText,
   parseTranslationPayload,
+  resolveCardUrl,
+  buildCardMessage,
+  DETAIL_BUTTON_LABEL,
   DEFAULT_IGNORE_CONFIG_PATH,
   DEFAULT_IGNORED_NAMES,
   GIF_TRANSCODE_TIERS,
@@ -24,7 +29,7 @@ const {
   transcodeMp4ToGif,
   isGifBuffer,
   validateGifBuffer
-} = require('./main.cjs');
+} = twitterPlugin;
 const {
   getTranslationLabel,
   toPost,
@@ -194,4 +199,153 @@ test('recognizes animated GIF media and transcodes synthetic MP4 into looping mu
   const overflowPath = path.join(dir, 'overflow.gif');
   assert.equal(await transcodeMp4ToGif(mp4Path, overflowPath, { maxGifBytes: 64 }), null);
   assert.equal(fs.existsSync(overflowPath), false);
+});
+
+test('resolveCardUrl and buildCardMessage canonicalize tweet detail URLs and attach button once', () => {
+  assert.equal(DETAIL_BUTTON_LABEL, '查看详情');
+  assert.equal(
+    resolveCardUrl({ id: '1234567890', authorHandle: '@ExampleAuthor' }, 'https://x.com/i/status/1234567890'),
+    'https://x.com/ExampleAuthor/status/1234567890'
+  );
+  assert.equal(
+    resolveCardUrl({ id: '1234567890', authorHandle: '' }, 'https://twitter.com/i/web/status/1234567890?s=20'),
+    'https://x.com/i/status/1234567890'
+  );
+  assert.equal(
+    resolveCardUrl({ id: '1234567890', authorHandle: '@bad/handle' }, 'https://x.com/fallback_user/status/1234567890'),
+    'https://x.com/fallback_user/status/1234567890'
+  );
+  assert.equal(
+    resolveCardUrl({ id: '../evil', url: 'https://evil.example/x/status/123' }, 'javascript:alert(1)'),
+    ''
+  );
+
+  assert.equal(buildCardMessage({ type: 'none' }), undefined);
+  assert.deepEqual(
+    buildCardMessage({
+      type: 'image',
+      path: '/workspace/out/twitter_123.png',
+      url: 'https://x.com/alice/status/123',
+      tweet: { id: '123', authorHandle: '@alice' },
+      attachments: [
+        { type: 'image', path: '/workspace/cache/a.jpg' },
+        { type: 'video', path: '/workspace/cache/b.mp4' }
+      ]
+    }),
+    [
+      { type: 'image', attrs: { path: '/workspace/out/twitter_123.png' } },
+      { type: 'link', attrs: { label: '查看详情', url: 'https://x.com/alice/status/123' } },
+      { type: 'image', attrs: { path: '/workspace/cache/a.jpg' } },
+      { type: 'video', attrs: { path: '/workspace/cache/b.mp4' } }
+    ]
+  );
+  assert.deepEqual(
+    buildCardMessage({
+      type: 'image',
+      path: '/workspace/out/twitter_bad.png',
+      url: 'https://evil.example/a',
+      attachments: []
+    }),
+    [{ type: 'image', attrs: { path: '/workspace/out/twitter_bad.png' } }]
+  );
+});
+
+test('middleware pairs card image with one detail link button and keeps media attachments without duplicate buttons', async t => {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'twitter-card-btn-'));
+  t.after(() => fs.rmSync(workDir, { recursive: true, force: true }));
+  const cacheDir = path.join(workDir, 'cache');
+  const outDir = path.join(workDir, 'out');
+  const fixtureDir = path.join(workDir, 'fixtures');
+  fs.mkdirSync(fixtureDir, { recursive: true });
+
+  const samplePng = await sharp({
+    create: { width: 32, height: 32, channels: 4, background: { r: 64, g: 128, b: 255, alpha: 1 } }
+  }).png().toBuffer();
+
+  const mp4Path = path.join(fixtureDir, 'clip.mp4');
+  execFileSync('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=12:duration=0.4',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'ultrafast',
+    mp4Path
+  ]);
+  const sampleMp4 = fs.readFileSync(mp4Path);
+
+  const harness = await createTestContext();
+  t.after(() => harness.dispose());
+  await harness.load(twitterPlugin, {
+    cacheDir,
+    outDir,
+    requestJson: async url => {
+      const host = new URL(url).hostname;
+      if (host === 'cdn.syndication.twimg.com') return {};
+      if (host !== 'api.fxtwitter.com') return [];
+      if (url.includes('6000000000000000002')) {
+        return {
+          code: 200,
+          message: 'OK',
+          tweet: {
+            id: '6000000000000000002',
+            text: '合成测试：带图片和视频附件的推文',
+            lang: 'zh',
+            author: { name: 'Media Author', screen_name: 'media_author' },
+            media: {
+              all: [
+                { type: 'photo', url: 'https://pbs.twimg.com/media/demo.jpg', width: 32, height: 32 },
+                {
+                  type: 'video',
+                  url: 'https://video.twimg.com/ext_tw_video/demo.mp4',
+                  thumbnail_url: 'https://pbs.twimg.com/amplify_video_thumb/demo.jpg',
+                  width: 160,
+                  height: 120,
+                  duration: 0.4
+                }
+              ]
+            }
+          }
+        };
+      }
+      return {
+        code: 200,
+        message: 'OK',
+        tweet: {
+          id: '6000000000000000001',
+          text: '合成测试：普通推文',
+          lang: 'zh',
+          author: { name: 'Plain Author', screen_name: 'plain_author' }
+        }
+      };
+    },
+    requestBuffer: async url => url.includes('video.twimg.com') ? sampleMp4 : samplePng
+  });
+
+  const plainRes = await harness.message('https://x.com/i/status/6000000000000000001');
+  assert.equal(plainRes.consumed, true);
+  assert.equal(plainRes.messages.length, 1);
+  assert.deepEqual(plainRes.messages[0].elements.map(e => e.type), ['image', 'link']);
+  assert.ok(fs.existsSync(plainRes.messages[0].elements[0].attrs.path));
+  assert.deepEqual(plainRes.messages[0].elements[1], {
+    type: 'link',
+    attrs: { label: DETAIL_BUTTON_LABEL, url: 'https://x.com/plain_author/status/6000000000000000001' }
+  });
+
+  const mediaRes = await harness.message('https://x.com/media_author/status/6000000000000000002');
+  assert.equal(mediaRes.consumed, true);
+  assert.equal(mediaRes.messages.length, 1);
+  assert.deepEqual(mediaRes.messages[0].elements.map(e => e.type), ['image', 'link', 'image', 'video']);
+  assert.equal(mediaRes.messages[0].elements.filter(e => e.type === 'link').length, 1);
+  assert.deepEqual(mediaRes.messages[0].elements[1], {
+    type: 'link',
+    attrs: { label: DETAIL_BUTTON_LABEL, url: 'https://x.com/media_author/status/6000000000000000002' }
+  });
+
+  const mixedRes = await harness.message('Check https://x.com/i/status/6000000000000000001 please');
+  assert.equal(mixedRes.passthrough, true);
+  assert.equal(mixedRes.backgroundCount, 1);
+  assert.equal(mixedRes.messages.length, 1);
+  assert.deepEqual(mixedRes.messages[0].elements.map(e => e.type), ['image', 'link']);
+  assert.deepEqual(mixedRes.messages[0].elements[1], {
+    type: 'link',
+    attrs: { label: DETAIL_BUTTON_LABEL, url: 'https://x.com/plain_author/status/6000000000000000001' }
+  });
 });
