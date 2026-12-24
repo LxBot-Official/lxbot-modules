@@ -14,6 +14,10 @@ const { renderCard: defaultRenderCard } = require('./render_card.js');
 
 const ALLOWED_HOSTS = new Set(['github.com', 'www.github.com']);
 const STANDALONE_URL_RE = /^<?https?:\/\/\S+>?$/i;
+const DETAIL_BUTTON_LABEL = '查看详情';
+const VALID_SLUG_RE = /^[A-Za-z0-9_.-]{1,100}$/;
+const VALID_NUMBER_RE = /^[1-9]\d{0,9}$/;
+const VALID_SHA_RE = /^[0-9a-f]{7,40}$/i;
 
 const RESERVED_OWNERS = new Set([
   'about', 'account', 'apps', 'blog', ' codespaces', 'codespaces', 'collections',
@@ -557,6 +561,68 @@ async function hydrateCardAssets(card, { cacheDir = '/workspace/cache', requestB
   return card;
 }
 
+function isValidSlug(value) {
+  return typeof value === 'string' && value !== '.' && value !== '..' && VALID_SLUG_RE.test(value);
+}
+
+function encodeReleaseTagPath(tag) {
+  if (typeof tag !== 'string') return '';
+  const trimmed = tag.trim();
+  if (!trimmed) return '';
+  const segments = trimmed.split('/');
+  if (!segments.length || segments.some(seg => !seg || seg === '.' || seg === '..')) {
+    return '';
+  }
+  return segments.map(seg => encodeURIComponent(seg)).join('/');
+}
+
+function resolveCardUrl(card, target) {
+  const owner = isValidSlug(card?.owner) ? card.owner : target.owner;
+  const repo = isValidSlug(card?.repo) ? card.repo : target.repo;
+  const repoUrl = `https://github.com/${owner}/${repo}`;
+
+  switch (card?.type) {
+    case 'repo': {
+      if (target.type === 'release' && target.tag) {
+        const encodedTag = encodeReleaseTagPath(target.tag);
+        if (encodedTag) return `${repoUrl}/releases/tag/${encodedTag}`;
+      }
+      return repoUrl;
+    }
+    case 'issue': {
+      const number = VALID_NUMBER_RE.test(String(card.number || '')) ? String(card.number) : target.number;
+      return number ? `${repoUrl}/issues/${number}` : target.canonicalUrl;
+    }
+    case 'pr': {
+      const number = VALID_NUMBER_RE.test(String(card.number || '')) ? String(card.number) : target.number;
+      return number ? `${repoUrl}/pull/${number}` : target.canonicalUrl;
+    }
+    case 'release': {
+      const tag = (typeof card.tagName === 'string' && card.tagName.trim()) ? card.tagName.trim() : target.tag;
+      const encodedTag = encodeReleaseTagPath(tag);
+      return encodedTag ? `${repoUrl}/releases/tag/${encodedTag}` : `${repoUrl}/releases`;
+    }
+    case 'commit': {
+      const sha = VALID_SHA_RE.test(String(card.sha || '')) ? String(card.sha).toLowerCase() : target.sha;
+      return sha ? `${repoUrl}/commit/${sha}` : target.canonicalUrl;
+    }
+    case 'discussion': {
+      const number = VALID_NUMBER_RE.test(String(card.number || '')) ? String(card.number) : target.number;
+      return number ? `${repoUrl}/discussions/${number}` : target.canonicalUrl;
+    }
+    default:
+      return target.canonicalUrl;
+  }
+}
+
+function buildCardMessage(result, fallbackUrl = '') {
+  if (!result || result.type !== 'image' || !result.path) return undefined;
+  const detailUrl = result.url || fallbackUrl;
+  return detailUrl
+    ? [h.image(result.path), h.link(DETAIL_BUTTON_LABEL, detailUrl)]
+    : h.image(result.path);
+}
+
 async function generateCard(input, {
   preview,
   requestJson = fetchGitHubJson,
@@ -591,7 +657,8 @@ async function generateCard(input, {
   const outPath = path.join(outDir, `github_card_${card.type}_${keyHash}.png`);
   fs.writeFileSync(outPath, png);
 
-  return { type: 'image', path: outPath, card, width, height };
+  const url = resolveCardUrl(card, target);
+  return { type: 'image', path: outPath, url, card, width, height };
 }
 
 function shouldPassthrough(session, text) {
@@ -617,8 +684,7 @@ function apply(ctx, config = {}) {
 
     const run = async () => {
       const result = await generateCard({ url: extracted }, { preview: ctx.github?.public, ...config });
-      if (result.type !== 'image' || !result.path) return;
-      return h.image(result.path);
+      return buildCardMessage(result, target.canonicalUrl);
     };
 
     if (shouldPassthrough(session, text)) {
@@ -636,6 +702,9 @@ module.exports = {
   inject: { github: { required: false } },
   apply,
   generateCard,
+  resolveCardUrl,
+  buildCardMessage,
+  DETAIL_BUTTON_LABEL,
   shouldPassthrough,
   extractGitHubUrl,
   parseGitHubTarget,
