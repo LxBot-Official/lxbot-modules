@@ -335,7 +335,7 @@
       }
     },
     "plugins/github_card": {
-      "version": "6f62a1dab851177d182ebc3aadf51796192ca8df145f06c691c3174af62e6bb0",
+      "version": "662b8fc110b23659152eb41b4c8cd986dfaf22abf5098d2a66edbca4b2941761",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -349,8 +349,8 @@
       ],
       "release": {
         "source": "home",
-        "revision": "dd3531c99d8e9a24460019abfd0561c34fefe7fc5cb6905f53457207ca2b7776",
-        "version": "6f62a1dab851177d182ebc3aadf51796192ca8df145f06c691c3174af62e6bb0",
+        "revision": "9bce9d881e6356cfa8836bb346ad3688fbf6dcef0c334f4db809df833b7c5c6a",
+        "version": "662b8fc110b23659152eb41b4c8cd986dfaf22abf5098d2a66edbca4b2941761",
         "separate": [
           "LICENSE.octicons",
           "test.cjs"
@@ -359,12 +359,12 @@
       "files": {
         "LICENSE.octicons": "e34554a0ee1f2632b076aa0c322c6968a891d5c2",
         "icons.cjs": "1aa65f451024cb0ed5f167756fa4aaeee32799b5",
-        "main.cjs": "feb18083589426ac734c897f11495cfbda1523b2",
+        "main.cjs": "c030d8dfefd39481ae09bf6190699c67e198fc11",
         "markdown.cjs": "7cc43da06d2c8a8edefd983ca6490a074d662c21",
         "plugin.json": "df56ff4d89ef607f34d9a161420b80edf3cb497d",
         "render_card.js": "c71cf3eb8da293cf8c71cbe933529bdadcb6ef51",
         "styles.cjs": "c4f51132a0d0272aaf3b96602e5880199681fc30",
-        "test.cjs": "3d81015fb8e4c8b30693e84976a2ce4b0c10878e"
+        "test.cjs": "da25b3f4cf6eb86f0aec818ea2ce4ded7a555368"
       }
     },
     "plugins/github_client": {
