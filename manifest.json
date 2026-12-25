@@ -273,6 +273,21 @@
         "test.mjs": "8d7c011dedd7e26bdf2fb8a8fb372f3f9d4d42e4"
       }
     },
+    "groups/atlas/skills/perler-bead": {
+      "version": "906007a8e21df2171e6a0517d2f2819bd10e0365dcdedff2b377d713e1625903",
+      "files": {
+        "SKILL.md": "14c36b2f6522ff71c038755bbc3d1648a8400078",
+        "scripts/color.mjs": "9e601b6d08076ac64e0a8ec9640084e2bc4766cb",
+        "scripts/generate_pattern.mjs": "29eaecd0db42ea4aac8d4c490738ed4e3aa3ee09",
+        "scripts/mard_palette.json": "e17acd70211c0b79a7d375788bf1e39d91cbd6a9",
+        "scripts/test.mjs": "99d608c12c57f3c023a5c8c0ed61be075714e463"
+      },
+      "release": {
+        "source": "home",
+        "revision": "2040d8007cd324c1edc899be44c6787a946a1b06b036bebd1d9fbdb66bb2a0fc",
+        "version": "906007a8e21df2171e6a0517d2f2819bd10e0365dcdedff2b377d713e1625903"
+      }
+    },
     "groups/atlas/skills/rea": {
       "version": "18ad1e67d6fff5007a59f9fc2a56775f2fd34caf7485eff8dcccc9c202520992",
       "release": {
