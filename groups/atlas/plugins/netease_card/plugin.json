@@ -1,0 +1,6 @@
+{
+  "name": "netease_card",
+  "description": "网易云音乐链接解析卡片",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}
