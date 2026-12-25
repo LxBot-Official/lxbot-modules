@@ -150,6 +150,21 @@
         "test.cjs": "3bcfe6b0088dbed963d60eda7f97b1d1f3cb8c1d"
       }
     },
+    "groups/atlas/plugins/kunbot_banner": {
+      "version": "a64194b7d83bf87316a11872009e5960de5d25807814ad6f8a09dc3056fe7e6b",
+      "files": {
+        "README.md": "34c197c65c72d5d8c2080adb5c963950fc2f5af0",
+        "banner.mjs": "4a2ef92a25a70e26bfb310da15a53fe818e46575",
+        "main.mjs": "1522183104b7502e6f8f1a3a7e342e82caa79ed4",
+        "plugin.json": "463587bee9765fc4fcf84df689ea4516e43324dc",
+        "test.mjs": "8888b6cc754ae1438a33f4bdfc56b47d4b728ca4"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "9caac2184df9b425874eedc88641f73bf9959573711e737e2d659c10c92bfa36",
+        "version": "a64194b7d83bf87316a11872009e5960de5d25807814ad6f8a09dc3056fe7e6b"
+      }
+    },
     "groups/atlas/plugins/music": {
       "version": "ff5fa94cef2424a008176cdb4ebe899f89f99af8e11626395cb0a43eb423fce9",
       "dependencies": [
@@ -275,17 +290,17 @@
     },
     "groups/atlas/skills/perler-bead": {
       "version": "906007a8e21df2171e6a0517d2f2819bd10e0365dcdedff2b377d713e1625903",
+      "release": {
+        "source": "home",
+        "revision": "2040d8007cd324c1edc899be44c6787a946a1b06b036bebd1d9fbdb66bb2a0fc",
+        "version": "906007a8e21df2171e6a0517d2f2819bd10e0365dcdedff2b377d713e1625903"
+      },
       "files": {
         "SKILL.md": "14c36b2f6522ff71c038755bbc3d1648a8400078",
         "scripts/color.mjs": "9e601b6d08076ac64e0a8ec9640084e2bc4766cb",
         "scripts/generate_pattern.mjs": "29eaecd0db42ea4aac8d4c490738ed4e3aa3ee09",
         "scripts/mard_palette.json": "e17acd70211c0b79a7d375788bf1e39d91cbd6a9",
         "scripts/test.mjs": "99d608c12c57f3c023a5c8c0ed61be075714e463"
-      },
-      "release": {
-        "source": "home",
-        "revision": "2040d8007cd324c1edc899be44c6787a946a1b06b036bebd1d9fbdb66bb2a0fc",
-        "version": "906007a8e21df2171e6a0517d2f2819bd10e0365dcdedff2b377d713e1625903"
       }
     },
     "groups/atlas/skills/rea": {
