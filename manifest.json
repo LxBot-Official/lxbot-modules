@@ -152,17 +152,17 @@
     },
     "groups/atlas/plugins/kunbot_banner": {
       "version": "a64194b7d83bf87316a11872009e5960de5d25807814ad6f8a09dc3056fe7e6b",
+      "release": {
+        "source": "standalone",
+        "revision": "9caac2184df9b425874eedc88641f73bf9959573711e737e2d659c10c92bfa36",
+        "version": "a64194b7d83bf87316a11872009e5960de5d25807814ad6f8a09dc3056fe7e6b"
+      },
       "files": {
         "README.md": "34c197c65c72d5d8c2080adb5c963950fc2f5af0",
         "banner.mjs": "4a2ef92a25a70e26bfb310da15a53fe818e46575",
         "main.mjs": "1522183104b7502e6f8f1a3a7e342e82caa79ed4",
         "plugin.json": "463587bee9765fc4fcf84df689ea4516e43324dc",
         "test.mjs": "8888b6cc754ae1438a33f4bdfc56b47d4b728ca4"
-      },
-      "release": {
-        "source": "standalone",
-        "revision": "9caac2184df9b425874eedc88641f73bf9959573711e737e2d659c10c92bfa36",
-        "version": "a64194b7d83bf87316a11872009e5960de5d25807814ad6f8a09dc3056fe7e6b"
       }
     },
     "groups/atlas/plugins/music": {
@@ -188,6 +188,22 @@
         "plugin.json": "4bcfbd80d8ec6762a93ae4fcd77a89b200841f28",
         "sources.cjs": "573427cf34163e2d9a626a7a949fee50bf42df05",
         "test.cjs": "608efaf8c45a0bbce59405e6a396457ffc0fe487"
+      }
+    },
+    "groups/atlas/plugins/netease_card": {
+      "version": "ad4a70f1e46eababe643c72dfa0ae16b4a3e85b4be8fb61adeb11669938ae849",
+      "files": {
+        "api.cjs": "aacffb4d824854b20c42a8d4ce7c0cc7b05ea68f",
+        "main.cjs": "53798b25703a1f945bec1c25fb1b9fb76f64fef8",
+        "plugin.json": "9373747f7fdd53c1f823518dc669d96a0edaba8e",
+        "render_card.cjs": "771425d03deec618b061684ec9a0af00d2c2f88e",
+        "test.cjs": "6685b20ba2c0d406f5105e41fbf6bef2c92602e0",
+        "url.cjs": "dc1739d79d66fb114d2a1f21351ba43fd7b635a1"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "387f646847e5e32a7d37b341e828e4bfcc9424d1caa695020db8a100a1ea048e",
+        "version": "ad4a70f1e46eababe643c72dfa0ae16b4a3e85b4be8fb61adeb11669938ae849"
       }
     },
     "groups/atlas/plugins/pixiv_card": {
