@@ -1,0 +1,6 @@
+{
+  "name": "kunbot_banner",
+  "description": "监听 ant.kunbot.org 通知横幅并在更新时推送到本群",
+  "entry": "main.mjs",
+  "test": "test.mjs"
+}
