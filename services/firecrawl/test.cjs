@@ -60,7 +60,7 @@ async function startMockGateway() {
       const status = nextStatus;
       let defaultPayload;
 
-      if (req.url === `/g/${GRANT_NAME}/v1/scrape`) {
+      if (req.url === `/g/${GRANT_NAME}/v2/scrape`) {
         defaultPayload = {
           success: true,
           data: {
@@ -83,7 +83,7 @@ async function startMockGateway() {
         const wantsMarkdown = Boolean(parsedBody && parsedBody.scrapeOptions);
         defaultPayload = {
           success: true,
-          data: [
+          data: { web: [
             {
               title: "Firecrawl Documentation",
               url: "https://docs.firecrawl.dev/introduction",
@@ -99,7 +99,7 @@ async function startMockGateway() {
               ...(wantsMarkdown ? { markdown: "M".repeat(DEFAULT_MAX_MARKDOWN_CHARS + 3000) } : {}),
               metadata: { ogTitle: "Long Article OG" }
             }
-          ]
+          ], news: [{ title: "Ignore non-web results" }] }
         };
       }
 
@@ -173,6 +173,8 @@ async function runServiceTests() {
     assert.equal(healthRes.status, 200);
     assert.equal(healthRes.json.configured, true);
     assert.equal(healthRes.json.grant, GRANT_NAME);
+    assert.equal(healthRes.json.defaults.search_path, "/v2/search");
+    assert.equal(healthRes.json.defaults.scrape_path, "/v2/scrape");
     assert.equal(healthRes.json.defaults.limit, DEFAULT_LIMIT);
     assert.equal(healthRes.json.defaults.scrape, false);
     assert.equal(healthRes.json.defaults.max_markdown_chars, 6000);
@@ -193,13 +195,15 @@ async function runServiceTests() {
 
     const capturedDefault = getLastCaptured();
     assert.equal(capturedDefault.method, "POST");
-    assert.equal(capturedDefault.url, `/g/${GRANT_NAME}/v1/search`);
+    assert.equal(capturedDefault.url, `/g/${GRANT_NAME}/v2/search`);
     assert.equal(capturedDefault.headers["authorization"], undefined);
-    assert.equal(capturedDefault.body.scrapeOptions, undefined);
+    assert.deepEqual(capturedDefault.body, {
+      query: "Firecrawl lightweight search", limit: 3, sources: [{ type: "web" }], highlights: false
+    });
 
     const scrapeSearchRes = await httpJsonRequest(`${baseUrl}/search`, {
       method: "POST",
-      body: { query: "Firecrawl documentation", limit: 3, tbs: "qdr:w", location: "us", scrape: true }
+      body: { query: "Firecrawl documentation", limit: 3, tbs: "qdr:w", location: "Germany", country: "de", lang: "de", scrape: true }
     });
     assert.equal(scrapeSearchRes.status, 200);
     assert.equal(scrapeSearchRes.json.scrape, true);
@@ -208,8 +212,34 @@ async function runServiceTests() {
     assert.equal(scrapeSearchRes.json.results[1].markdownTruncated, true);
 
     const capturedScrapeSearch = getLastCaptured();
-    assert.equal(capturedScrapeSearch.url, `/g/${GRANT_NAME}/v1/search`);
+    assert.equal(capturedScrapeSearch.url, `/g/${GRANT_NAME}/v2/search`);
     assert.equal(capturedScrapeSearch.headers["authorization"], undefined);
+
+    assert.deepEqual(capturedScrapeSearch.body.scrapeOptions, {
+      formats: [{ type: "markdown" }], onlyMainContent: true
+    });
+    assert.equal(capturedScrapeSearch.body.tbs, "qdr:w");
+    assert.equal(capturedScrapeSearch.body.location, "Germany");
+    assert.equal(capturedScrapeSearch.body.lang, "de");
+    assert.equal(capturedScrapeSearch.body.country, "DE");
+
+    setNextMockResponse(200, { success: true, data: { web: [] }, warning: "Empty" });
+    const empty = await httpJsonRequest(`${baseUrl}/search`, { method: "POST", body: { query: "nothing" } });
+    assert.equal(empty.status, 200);
+    assert.deepEqual(empty.json.results, []);
+    assert.equal(empty.json.warning, "Empty");
+
+    // An unexpected schema must not masquerade as a successful search with no hits.
+    for (const [route, body, data] of [
+      ["search", { query: "test" }, []],
+      ["search", { query: "test" }, { web: {} }],
+      ["scrape", { url: "https://example.com/" }, null]
+    ]) {
+      setNextMockResponse(200, { success: true, data });
+      const invalid = await httpJsonRequest(`${baseUrl}/${route}`, { method: "POST", body });
+      assert.equal(invalid.status, 502);
+      assert.equal(invalid.json.code, "UPSTREAM_INVALID_DATA");
+    }
 
     const invalidUrlRes = await httpJsonRequest(`${baseUrl}/scrape`, {
       method: "POST",
@@ -229,8 +259,13 @@ async function runServiceTests() {
     assert.equal(scrapePageRes.json.results[0].markdownTruncated, true);
 
     const capturedScrape = getLastCaptured();
-    assert.equal(capturedScrape.url, `/g/${GRANT_NAME}/v1/scrape`);
+    assert.equal(capturedScrape.url, `/g/${GRANT_NAME}/v2/scrape`);
     assert.equal(capturedScrape.headers["authorization"], undefined);
+    assert.deepEqual(capturedScrape.body, {
+      url: targetPageUrl, formats: [{ type: "markdown" }], onlyMainContent: true
+    });
+    assert.deepEqual(scrapePageRes.json.results, scrapePageRes.json.data);
+    assert.equal(scrapePageRes.json.results[0].url, targetPageUrl);
 
     const customCharsRes = await httpJsonRequest(`${baseUrl}/scrape`, {
       method: "POST",
@@ -253,6 +288,7 @@ async function runServiceTests() {
     });
     assert.equal(upstreamErrRes.status, 502);
     assert.equal(upstreamErrRes.json.code, "UPSTREAM_API_ERROR");
+    assert.equal(upstreamErrRes.json.upstreamStatus, 401);
 
     console.log("[firecrawl/test] All service integration tests passed.");
   } finally {

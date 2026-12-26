@@ -35,8 +35,9 @@ function main() {
     "Search the web and scrape clean markdown content using Firecrawl."
   );
 
-  assert.ok(body.includes("/search"), "SKILL.md body should document POST /search");
-  assert.ok(body.includes("/scrape"), "SKILL.md body should document POST /scrape");
+  assert.ok(body.includes("/v2/search") && body.includes("/v2/scrape"));
+  assert.ok(body.includes("POST /search"), "SKILL.md body should document POST /search");
+  assert.ok(body.includes("POST /scrape"), "SKILL.md body should document POST /scrape");
   assert.ok(body.includes("6000"), "SKILL.md body should document default 6000 max_markdown_chars");
   assert.ok(body.includes("firecrawl"), "SKILL.md body should reference service name 'firecrawl'");
 

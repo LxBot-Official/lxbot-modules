@@ -550,22 +550,22 @@
       }
     },
     "services/firecrawl": {
-      "version": "3c178fcd63256afb8b51541b749bf2cc2cdf4983a46705b2a41196addfc78d86",
+      "version": "3394da46938ede9395a62bb8e3a085169759c2964c3f7ba3280abbee6c567975",
       "dependencies": [
         "Node.js 24",
         "firecrawl grant"
       ],
       "release": {
         "source": "home",
-        "revision": "060c797da2ab534906c1cd667bda2856811769c35b69b4f9738fac4a0b227624",
-        "version": "3c178fcd63256afb8b51541b749bf2cc2cdf4983a46705b2a41196addfc78d86"
+        "revision": "2db8e62df914baf58645bdfd24fffa334b3f6df0ec1a134bda2bb3a44c9f45c9",
+        "version": "3394da46938ede9395a62bb8e3a085169759c2964c3f7ba3280abbee6c567975"
       },
       "files": {
-        "lib.cjs": "bc0e13d6078dc67736bacdc54c85fa81243ea7fa",
+        "lib.cjs": "44cf7dde6d1ecd017def265ada69b32cfb0bb5ce",
         "server.cjs": "fb975c7e8f95e59a93af122958c6ff8c80664019",
         "service.json": "02d6c4e7366d3d2b15397c5dd5cb1b36c3f60907",
-        "test.cjs": "a6884700204a6c32c0f7eda0fa4fe681ae37bde6",
-        "verify.cjs": "5e07bc6208298a68939f913ddf49d4bbe2ff91a1"
+        "test.cjs": "581c51971bf9b641e96cbbedaab845de8353dd8b",
+        "verify.cjs": "8486583a34ae248d2310d1b305c1c32cb032842a"
       }
     },
     "services/fish-tts": {
@@ -649,19 +649,19 @@
       }
     },
     "skills/firecrawl": {
-      "version": "df2e40bd764258d106c1c7f7e465296ae8ff2bf6c4531fed8a9fbe5ae2a7d466",
+      "version": "459356c00db89a46b346cbe5de1b355a3d099e8f642f81d0872745c445be3cdd",
       "dependencies": [
         "Node.js 24",
         "host Firecrawl API"
       ],
       "release": {
         "source": "home",
-        "revision": "fad770826fc7b637142cce148274a9b7df8ff3b680c55aa697c86271b567167d",
-        "version": "df2e40bd764258d106c1c7f7e465296ae8ff2bf6c4531fed8a9fbe5ae2a7d466"
+        "revision": "9454d5812797aeb895d25fa6923846eba387fbd710f512af23220af64d6dac27",
+        "version": "459356c00db89a46b346cbe5de1b355a3d099e8f642f81d0872745c445be3cdd"
       },
       "files": {
-        "SKILL.md": "832a782f54a7fb725af3f6ba42d78ab29eb819ff",
-        "verify.cjs": "51e85e6713e25240a0a0468d245fdd8edc1a19f4"
+        "SKILL.md": "cea901b12cb2b2e8cba193f11456b09b2704776c",
+        "verify.cjs": "68cb914f1762b6b5d0b6b35142c00de7f2e97cf9"
       }
     },
     "skills/github": {

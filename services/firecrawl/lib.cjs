@@ -4,12 +4,12 @@ const http = require("node:http");
 const https = require("node:https");
 
 const GRANT_NAME = "firecrawl";
-const SEARCH_PATH = "/v1/search";
-const SCRAPE_PATH = "/v1/scrape";
+const SEARCH_PATH = "/v2/search";
+const SCRAPE_PATH = "/v2/scrape";
 const DEFAULT_LIMIT = 5;
 const MIN_LIMIT = 1;
 const MAX_LIMIT = 20;
-const MAX_QUERY_LENGTH = 1000;
+const MAX_QUERY_LENGTH = 500;
 const DEFAULT_MAX_MARKDOWN_CHARS = 6000;
 const MAX_MARKDOWN_CHARS_LIMIT = 20000;
 const MAX_TOTAL_MARKDOWN_BYTES = 850 * 1024;
@@ -76,17 +76,18 @@ function buildFirecrawlSearchRequest(params = {}) {
 
   const scrape = safeParams.scrape === true;
   const maxMarkdownChars = resolveMaxMarkdownChars(safeParams);
-  const body = { query, limit };
+  // Request only web results, with snippets rather than generated highlights.
+  const body = { query, limit, sources: [{ type: "web" }], highlights: false };
 
   if (typeof safeParams.tbs === "string" && safeParams.tbs.trim()) body.tbs = safeParams.tbs.trim();
   if (typeof safeParams.location === "string" && safeParams.location.trim()) body.location = safeParams.location.trim();
   if (typeof safeParams.lang === "string" && safeParams.lang.trim()) body.lang = safeParams.lang.trim();
-  if (typeof safeParams.country === "string" && safeParams.country.trim()) body.country = safeParams.country.trim();
+  if (typeof safeParams.country === "string" && safeParams.country.trim()) body.country = safeParams.country.trim().toUpperCase();
   if (typeof safeParams.timeout === "number" && Number.isFinite(safeParams.timeout) && safeParams.timeout > 0) {
     body.timeout = Math.trunc(safeParams.timeout);
   }
   if (scrape) {
-    body.scrapeOptions = { formats: ["markdown"], onlyMainContent: true };
+    body.scrapeOptions = { formats: [{ type: "markdown" }], onlyMainContent: true };
   }
 
   return {
@@ -128,7 +129,7 @@ function buildFirecrawlScrapeRequest(params = {}) {
   const url = parsedUrl.toString();
   const maxMarkdownChars = resolveMaxMarkdownChars(safeParams);
   const onlyMainContent = safeParams.onlyMainContent !== undefined ? Boolean(safeParams.onlyMainContent) : true;
-  const body = { url, formats: ["markdown"], onlyMainContent };
+  const body = { url, formats: [{ type: "markdown" }], onlyMainContent };
 
   if (typeof safeParams.timeout === "number" && Number.isFinite(safeParams.timeout) && safeParams.timeout > 0) {
     body.timeout = Math.trunc(safeParams.timeout);
@@ -240,8 +241,6 @@ function requestUpstream(urlOrOptions, maybeOptions = {}) {
     ? (typeof options.body === "string" ? options.body : JSON.stringify(options.body))
     : "";
   const timeoutMs = Number(options.timeoutMs) || 30000;
-  const maxMarkdownChars = normalizeMaxMarkdownChars(options.maxMarkdownChars, DEFAULT_MAX_MARKDOWN_CHARS);
-  const includeMarkdown = options.includeMarkdown !== false;
 
   return new Promise((resolve, reject) => {
     let target;
@@ -274,9 +273,6 @@ function requestUpstream(urlOrOptions, maybeOptions = {}) {
           let json = null;
           try {
             json = JSON.parse(text);
-            if (json && typeof json === "object" && Array.isArray(json.data)) {
-              json.data = sanitizeSearchData(json.data, maxMarkdownChars, { includeMarkdown });
-            }
           } catch {
             json = null;
           }
@@ -323,6 +319,13 @@ function validateUpstreamResponse(upstreamRes) {
   }
 }
 
+function invalidUpstreamData(expected) {
+  const err = new Error(`Invalid Firecrawl v2 response: expected ${expected}`);
+  err.statusCode = 502;
+  err.code = "UPSTREAM_INVALID_DATA";
+  return err;
+}
+
 async function executeSearch(params = {}, options = {}) {
   const safeParams = params && typeof params === "object" ? params : {};
   const safeOptions = options && typeof options === "object" ? options : {};
@@ -335,17 +338,13 @@ async function executeSearch(params = {}, options = {}) {
     method: "POST",
     headers,
     body,
-    timeoutMs: safeOptions.timeoutMs,
-    maxMarkdownChars: effectiveMaxChars,
-    includeMarkdown: scrape
+    timeoutMs: safeOptions.timeoutMs
   });
   validateUpstreamResponse(upstreamRes);
 
-  const results = sanitizeSearchData(
-    Array.isArray(upstreamRes.json.data) ? upstreamRes.json.data : [],
-    effectiveMaxChars,
-    { includeMarkdown: scrape }
-  );
+  const web = upstreamRes.json.data?.web;
+  if (!Array.isArray(web)) throw invalidUpstreamData("data.web array");
+  const results = sanitizeSearchData(web, effectiveMaxChars, { includeMarkdown: scrape });
   const responsePayload = { ok: true, query, scrape, count: results.length, results, data: results };
   if (upstreamRes.json.warning) responsePayload.warning = upstreamRes.json.warning;
   return responsePayload;
@@ -363,15 +362,15 @@ async function executeScrape(params = {}, options = {}) {
     method: "POST",
     headers,
     body,
-    timeoutMs: safeOptions.timeoutMs,
-    maxMarkdownChars: effectiveMaxChars,
-    includeMarkdown: true
+    timeoutMs: safeOptions.timeoutMs
   });
   validateUpstreamResponse(upstreamRes);
 
   const rawData = upstreamRes.json.data;
-  const rawItems = Array.isArray(rawData) ? rawData : (rawData && typeof rawData === "object" ? [rawData] : []);
-  const results = sanitizeSearchData(rawItems, effectiveMaxChars, { includeMarkdown: true, fallbackUrl: url });
+  if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
+    throw invalidUpstreamData("data document");
+  }
+  const results = sanitizeSearchData([rawData], effectiveMaxChars, { includeMarkdown: true, fallbackUrl: url });
   const responsePayload = { ok: true, url, count: results.length, results, data: results };
   if (upstreamRes.json.warning) responsePayload.warning = upstreamRes.json.warning;
   return responsePayload;

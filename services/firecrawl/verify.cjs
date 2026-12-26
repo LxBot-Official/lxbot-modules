@@ -36,8 +36,8 @@ function verifyManifest() {
 
 function verifyGatewayAndBuilders() {
   assert.equal(GRANT_NAME, "firecrawl");
-  assert.equal(SEARCH_PATH, "/v1/search");
-  assert.equal(SCRAPE_PATH, "/v1/scrape");
+  assert.equal(SEARCH_PATH, "/v2/search");
+  assert.equal(SCRAPE_PATH, "/v2/scrape");
   assert.equal(DEFAULT_MAX_MARKDOWN_CHARS, 6000);
   assert.equal(MAX_MARKDOWN_CHARS_LIMIT, 20000);
 
@@ -45,11 +45,11 @@ function verifyGatewayAndBuilders() {
   assert.equal(resolveGatewayBase({ ignoreEnv: true }), "");
   assert.equal(
     resolveUpstreamUrl({}, { gatewayUrl: "http://127.0.0.1:1081" }, SEARCH_PATH),
-    "http://127.0.0.1:1081/g/firecrawl/v1/search"
+    "http://127.0.0.1:1081/g/firecrawl/v2/search"
   );
   assert.equal(
     resolveUpstreamUrl({}, { gatewayUrl: "http://127.0.0.1:1081" }, SCRAPE_PATH),
-    "http://127.0.0.1:1081/g/firecrawl/v1/scrape"
+    "http://127.0.0.1:1081/g/firecrawl/v2/scrape"
   );
 
   const builtDefault = buildFirecrawlSearchRequest({ query: "Firecrawl" });
@@ -59,6 +59,11 @@ function verifyGatewayAndBuilders() {
   assert.equal(builtDefault.body.limit, DEFAULT_LIMIT);
   assert.equal(builtDefault.scrape, false);
   assert.equal(builtDefault.body.scrapeOptions, undefined);
+
+  assert.equal(buildFirecrawlSearchRequest({ query: "a".repeat(500) }).query.length, 500);
+  assert.throws(() => buildFirecrawlSearchRequest({ query: "a".repeat(501) }), {
+    statusCode: 400, code: "INVALID_QUERY"
+  });
 
   const builtScrape = buildFirecrawlScrapeRequest({
     url: "https://docs.firecrawl.dev/introduction",
