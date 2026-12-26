@@ -192,6 +192,11 @@
     },
     "groups/atlas/plugins/netease_card": {
       "version": "ad4a70f1e46eababe643c72dfa0ae16b4a3e85b4be8fb61adeb11669938ae849",
+      "release": {
+        "source": "standalone",
+        "revision": "387f646847e5e32a7d37b341e828e4bfcc9424d1caa695020db8a100a1ea048e",
+        "version": "ad4a70f1e46eababe643c72dfa0ae16b4a3e85b4be8fb61adeb11669938ae849"
+      },
       "files": {
         "api.cjs": "aacffb4d824854b20c42a8d4ce7c0cc7b05ea68f",
         "main.cjs": "53798b25703a1f945bec1c25fb1b9fb76f64fef8",
@@ -199,11 +204,6 @@
         "render_card.cjs": "771425d03deec618b061684ec9a0af00d2c2f88e",
         "test.cjs": "6685b20ba2c0d406f5105e41fbf6bef2c92602e0",
         "url.cjs": "dc1739d79d66fb114d2a1f21351ba43fd7b635a1"
-      },
-      "release": {
-        "source": "standalone",
-        "revision": "387f646847e5e32a7d37b341e828e4bfcc9424d1caa695020db8a100a1ea048e",
-        "version": "ad4a70f1e46eababe643c72dfa0ae16b4a3e85b4be8fb61adeb11669938ae849"
       }
     },
     "groups/atlas/plugins/pixiv_card": {
@@ -225,7 +225,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "7ae341c4dd2bfd5ab0a5976e2215de9833649c9d007af0ce1ab4a7ec5fffeccc",
+      "version": "8c0a35105051238d289b3a27efeab88be4660f05f41e1d6c5c7ce54d1ad575f4",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -239,8 +239,8 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "aaf53be98a1d0313be1c32f45847a656e810f98b2a84c1dee4c4b8e2adfb4c39",
-        "version": "7ae341c4dd2bfd5ab0a5976e2215de9833649c9d007af0ce1ab4a7ec5fffeccc"
+        "revision": "f9b32698ab6105f6950e976e92b3d7cec7057041aadbc1aa03f706654a41c638",
+        "version": "8c0a35105051238d289b3a27efeab88be4660f05f41e1d6c5c7ce54d1ad575f4"
       },
       "files": {
         "README.md": "e21c7d2f31b5c997b6693eccd9f435ceffcdc32e",
@@ -273,17 +273,17 @@
         "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
         "itad.cjs": "f2f95a29a3c39dfeb23a37a705a80b36a82919e8",
         "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
-        "main.cjs": "5fb380acaad3f5ec28ba4b31c6f9281f9c5b6656",
+        "main.cjs": "2d364585327954fd9f596157e252c10abc8be81f",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
         "plugin.json": "8241d6b3100c54cdb42a206a44dd0b861c475410",
         "poll.cjs": "735a0520a6cd18570e3b20c0798990dffa7e5ac1",
         "presence.cjs": "783c64a867f053c40bff6d5edca76dd30848ddea",
-        "render_card.cjs": "ed87f1035ef6bc99133aa84d60d8a28a9df5c7f7",
+        "render_card.cjs": "7845c752017658d75104d8d4ecc0146c675ba20b",
         "rich_presence.cjs": "0f35ddb56836ff1cdbd0b99cccd4dc5d40154041",
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
         "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "88df45798f398e3178a59b8a07201ce645c02c7b"
+        "test.cjs": "9d9a360eb3665ce2e0dae6ff4edecc3959af3630"
       }
     },
     "groups/atlas/plugins/what_to_eat": {

@@ -32,6 +32,7 @@ const {
   renderStatusCard,
   renderValueCard,
   formatPrice,
+  notifyCopy,
   renderNotifyCard,
   saveRenderedPng,
 } = require("./render_card.cjs");
@@ -379,19 +380,19 @@ function formatStatusList(items) {
 }
 
 function formatNotifyEvent(event) {
-  const { groupName, steamName, kind, duration } = event;
-  const label = formatDisplayLabel({ displayName: groupName }, steamName);
-  const title = (event.gameName || (event.isNonSteam ? NON_STEAM_GAME_LABEL : UNKNOWN_GAME_LABEL)).trim();
-  const previous = (event.prevGame || "游戏").trim();
-  const detail = event.richText ? ` · ${event.richText}` : "";
-  if (kind === "start") return `🎮 ${label} 正在玩 ${title}${detail}`;
-  if (kind === "switch") {
-    const history = event.prevGame
-      ? `结束了 ${previous}${duration ? `，玩了 ${duration}` : ""}`
-      : duration ? `上局玩了 ${duration}` : "";
-    return `🎮 ${label} 开始玩 ${title}${history ? `（${history}）` : ""}${detail}`;
+  const label = formatDisplayLabel({ displayName: event.groupName }, event.steamName);
+  const { kind, action, title, external, previous, duration, after, detail } = notifyCopy(event);
+  const notes = [];
+  if (external) notes.push("非 Steam");
+  if (detail) notes.push(detail);
+  if (previous) notes.push(`上一款：${previous}`);
+  if (duration) {
+    const prefix = kind === "stop" ? "本次游玩" : previous ? "玩了" : "上一款玩了";
+    notes.push(`${prefix} ${duration}`);
   }
-  return `💤 ${label} 已退出 ${previous}${duration ? `（本次游玩 ${duration}）` : ""}`;
+  if (after) notes.push(after);
+  const extra = notes.length ? `（${notes.join("，")}）` : "";
+  return `${kind === "stop" ? "💤" : "🎮"} ${label} ${action} ${title}${extra}`;
 }
 
 function gameAppId(game) {

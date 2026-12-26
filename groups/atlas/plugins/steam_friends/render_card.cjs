@@ -4,6 +4,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { NON_STEAM_GAME_LABEL, UNKNOWN_GAME_LABEL } = require("./steam_profile.cjs");
 const { fontCss } = require("./card_fonts.cjs");
 
 const {
@@ -132,11 +133,10 @@ function cover(item) {
   const art = image(src);
   return art ? `<div class="cover">${art}</div>` : '';
 }
-function game(item, stopped = false) {
-  const fallback = item.isNonSteam ? "非 Steam 游戏" : stopped ? "游戏" : "未知游戏";
-  const title = (stopped ? item.prevGame : item.gameName) || fallback;
-  const tag = item.isNonSteam && title !== '非 Steam 游戏' ? '<span class="external">非 Steam</span>' : '';
-  const detail = !stopped && item.richText ? `<div class="presence-detail"><bdi>${escapeHtml(item.richText)}</bdi></div>` : '';
+function game(item) {
+  const title = item.gameName || (item.isNonSteam ? NON_STEAM_GAME_LABEL : UNKNOWN_GAME_LABEL);
+  const tag = item.isNonSteam && title !== NON_STEAM_GAME_LABEL ? '<span class="external">非 Steam</span>' : '';
+  const detail = item.richText ? `<div class="presence-detail"><bdi>${escapeHtml(item.richText)}</bdi></div>` : '';
   return `<div class="game">${tag}<bdi>${escapeHtml(title)}</bdi></div>${detail}`;
 }
 
@@ -410,16 +410,16 @@ async function renderValueCard(data, options = {}) {
 // bar. The extra local zoom and the renderer's 2x DPR give QQ a 4x PNG.
 const TOAST_CSS = `
   * { box-sizing:border-box; margin:0; padding:0 }
-  body { background:#0e141b; color:#969696; font-size:11px; font-weight:400; line-height:15px }
+  body { background:#0e141b; color:#abb4be; font-size:11px; font-weight:400; line-height:15px }
   #steam-card { width:${TOAST_WIDTH}px; zoom:2 }
   .event {
-    --bar:#59bf40; --name:#e3ffc2; --title:#91c257;
-    display:flex; align-items:center; min-height:70px; padding:10px;
+    --bar:#59bf40; --name:#e3ffc2; --title:#a6d96a;
+    display:flex; align-items:center; min-height:70px; padding:9px 10px;
     position:relative; overflow:hidden;
     background:radial-gradient(155.42% 100% at 0 0,#23262e,#0e141b);
   }
-  .event.online { --bar:#4cb4ff; --name:#6dcff6; --title:#b8bcbf }
-  .event.offline { --bar:#67707b; --name:#b3bac3; --title:#b8bcbf }
+  .event.online { --bar:#4cb4ff; --name:#6dcff6; --title:#e2e8ee }
+  .event.offline { --bar:#67707b; --name:#b3bac3; --title:#d7dde4 }
   .logo { width:80%; position:absolute; right:-75px; top:-77px; opacity:.05 }
   .logo g { fill:#121820 }
   .event:first-child:not(:only-child) .logo { top:-10px }
@@ -429,20 +429,31 @@ const TOAST_CSS = `
   .avatar:has(img) svg { display:none }
   .bar { width:3px; height:44px; flex:none; background:var(--bar); box-shadow:-1px 0 1px #000a; position:relative }
   .info { flex:1; min-width:0; margin-left:12px; position:relative }
-  .clip,.game,.elapsed { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-  .names { display:flex; align-items:center; font-size:12px; line-height:16px; letter-spacing:.03em; color:var(--name) }
+  .event + .event { box-shadow:inset 0 1px #a4bdcd24 }
+  .clip { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  .names,.action,.meta { display:flex; align-items:baseline; gap:5px; min-width:0 }
+  .names { font-size:12px; line-height:16px; color:var(--name) }
   .primary { flex:none; max-width:100% }
   .primary:not(:only-child) { max-width:64% }
-  .alias { display:flex; min-width:0; margin-left:5px; color:#999 }
+  .alias { display:flex; min-width:0; font-size:11px; color:#9ea6ae }
   .alias::before { content:'(' }
   .alias::after { content:')' }
-  .after { color:var(--name); margin-left:4px }
-  .game { color:var(--title) }
-  .presence-detail { color:#c4cfba; overflow-wrap:anywhere; display:-webkit-box;
-    -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden }
-  .external { color:#b8bcbf; margin-right:4px }
-  .meta { display:flex; gap:4px; color:#a4abb4; margin-top:2px }
+  .external { flex:none; margin-left:auto; font-size:10px; color:#b7c0ca }
+  .action { margin-top:1px; line-height:17px; color:#bec6ce }
+  .verb { flex:none; white-space:nowrap }
+  .game,.presence-detail { min-width:0; overflow-wrap:anywhere; overflow:hidden;
+    display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2 }
+  .game { color:var(--title); font-size:12px; font-weight:500 }
+  .presence-detail,.meta { font-size:10.5px; line-height:15px; margin-top:1px }
+  .presence-detail { color:#bdcbb4 }
+  .meta { align-items:center; gap:8px }
   .elapsed { flex:none; max-width:100% }
+  .previous { flex:0 1 auto }
+  .previous + .elapsed { display:flex; align-items:center; gap:3px; max-width:66% }
+  .clock { width:11px; height:11px; flex:none }
+  .after { flex:none; color:var(--name) }
+  .elapsed + .after { border-left:1px solid #a3adb74d; padding-left:8px; line-height:11px }
+  .stop .elapsed:has(+ .after) { max-width:70% }
   .empty { justify-content:center }
 `;
 
@@ -453,30 +464,54 @@ const AVATAR_PLACEHOLDER = `<svg aria-hidden="true" viewBox="0 0 44 44">
   <path fill="#ddd" d="M15.7 17.2c0-4.2 2.6-7.2 6.5-7.2s6.5 2.9 6.5 6.6c0 2.2-1 3.5-2.4 5.3l-2.1 2.8c-.3.4-.4.9-.4 1.4v2.3h-3.4v-2.8c0-1.2.3-2 1.1-3.1l2.5-3.4c.7-.9 1.2-1.6 1.2-2.7 0-1.6-1.3-3-3-3-2.1 0-3.1 1.5-3.1 3.8zM20.4 30.8h3.4v3.4h-3.4z"/>
 </svg>`;
 
+// The PNG and plain-text fallback describe the same transition. Duration
+// always belongs to the previous game; Rich Presence only to the current one.
+function notifyCopy(item) {
+  const kind = item.kind === 'stop' || item.kind === 'switch' ? item.kind : 'start';
+  const stopped = kind === 'stop';
+  const action = stopped ? '已退出' : kind === 'switch' ? '切换到' : '正在玩';
+  const text = raw => String(raw ?? '').replace(/\s+/g, ' ').trim();
+  const nonSteam = stopped ? item.prevIsNonSteam ?? item.isNonSteam : item.isNonSteam;
+  const title = text(stopped ? item.prevGame : item.gameName) ||
+    (nonSteam ? NON_STEAM_GAME_LABEL : stopped ? '游戏' : UNKNOWN_GAME_LABEL);
+  const external = nonSteam && title !== NON_STEAM_GAME_LABEL;
+  const previous = kind === 'switch' ? text(item.prevGame) : '';
+  const duration = kind === 'start' ? '' : text(item.duration);
+  const state = stopped && ['online', 'offline'].includes(item.onlineState) ? item.onlineState : '';
+  const after = state ? `当前${STATES.get(state)}` : '';
+  // Treat spaced bullets in a game's status as field gaps, not breakable
+  // punctuation. Preserve literal middle dots in names (e.g. A·B).
+  const detail = stopped ? '' : text(item.richText).replace(/^[· ]+|[· ]+$/g, '').replace(/ (?:· )+/g, '　');
+  return { kind, action, title, external, previous, duration, state, after, detail };
+}
+
+function eventMeta({ previous, duration, after, kind }) {
+  const prev = previous ? `<span class="previous clip">上一款 <bdi>${escapeHtml(previous)}</bdi></span>` : '';
+  let elapsed = '';
+  if (duration) {
+    const label = previous
+      ? '<svg class="clock" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.5"/><path d="M8 4v4l3 1.5"/></svg>'
+      : kind === 'stop' ? '本次游玩 ' : '上一款玩了 ';
+    elapsed = `<span class="elapsed clip">${label}<span class="clip">${escapeHtml(duration)}</span></span>`;
+  }
+  const state = after ? `<span class="after">${after}</span>` : '';
+  return prev || elapsed || state ? `<div class="meta">${prev}${elapsed}${state}</div>` : '';
+}
+
 function eventCard(item) {
-  const stopped = item.kind === 'stop';
-  const switched = item.kind === 'switch';
-  const kind = stopped ? 'stop' : switched ? 'switch' : 'start';
-  // Keep the action line short and let the game title carry the main emphasis.
-  // A switch uses the same two-line action/title structure as a start.
-  const label = stopped ? '已退出' : switched ? '开始玩' : '正在玩';
-  const presence = stopped ? (item.onlineState === 'online' ? 'online' : 'offline') : 'in-game';
-  const after = stopped && ['online', 'offline'].includes(item.onlineState)
-    ? `<span class="after">· ${STATES.get(presence)}</span>` : '';
-  // Keep duration outside the truncated previous title, including for very long names.
-  const prev = switched && item.prevGame
-    ? `<span class="clip">结束了 <bdi>${escapeHtml(item.prevGame)}</bdi></span>` : "";
-  const elapsed = item.duration && (stopped || switched)
-    ? `<span class="elapsed">· ${stopped ? '本次游玩' : prev ? '玩了' : '上局玩了'} ${escapeHtml(item.duration)}</span>` : "";
-  const meta = prev || elapsed ? `<div class="meta">${prev}${elapsed}</div>` : '';
+  const copy = notifyCopy(item);
+  const { kind, action, title, external, state, detail } = copy;
+  const presence = kind === 'stop' ? state || 'offline' : 'in-game';
   const { primary, secondary } = splitNameParts(item.groupName, item.steamName);
   const alias = secondary ? `<span class="alias"><bdi class="clip">${escapeHtml(secondary)}</bdi></span>` : '';
+  const tag = external ? '<span class="external">非 Steam</span>' : '';
   const photo = item.avatarDataUri === DEFAULT_AVATAR_DATA_URI ? '' : image(item.avatarDataUri);
+  const rich = detail ? `<div class="presence-detail"><bdi>${escapeHtml(detail)}</bdi></div>` : '';
   return `<div class="event ${kind} ${presence}">${LOGO}
     <div class="avatar">${AVATAR_PLACEHOLDER}${photo}</div><div class="bar"></div>
     <div class="info">
-      <div class="names"><bdi class="primary clip">${escapeHtml(primary)}</bdi>${alias}</div>
-      <div class="action">${label}${after}</div>${game(item, stopped)}${meta}
+      <div class="names"><bdi class="primary clip">${escapeHtml(primary)}</bdi>${alias}${tag}</div>
+      <div class="action"><span class="verb">${action}</span><div class="game"><bdi>${escapeHtml(title)}</bdi></div></div>${rich}${eventMeta(copy)}
     </div></div>`;
 }
 
@@ -667,6 +702,7 @@ module.exports = {
   splitNameParts,
   resolveChromeExecutable,
   buildStatusCardHtml,
+  notifyCopy,
   buildNotifyCardHtml,
   renderHtmlToPng,
   renderStatusCard,
