@@ -958,10 +958,18 @@ test("bind, quick-bind, update, list, find (keyword & @mention), unbind, invalid
   assert.match(emptyRes.messages[0].text, /还没有人登记/);
 
   const helpRes = await harness.command("/steam 帮助");
-  const helpLines = helpRes.messages[0].text.split("\n");
+  const help = helpRes.messages[0].text;
+  for (const input of ["/steam help", "/steam h", "/steam ?", "/好友码 帮助", "/steamid help"]) {
+    assert.equal((await harness.command(input)).messages[0].text, help, input);
+  }
+  // QQ renders long responses as Markdown. Soft line breaks alone collapse.
+  const lists = help.split("\n\n").filter(block => block.startsWith("- "));
+  assert.deepEqual(lists.map(block => block.split("\n").length), [3, 5, 1, 2, 1]);
+  for (const line of lists.join("\n").split("\n")) {
+    assert.match(line, /^- `\/steam [^`]+`[^`]*$/);
+  }
   assert.match(helpRes.messages[0].text, /列表.*好友短链.*s\.team\/p\//);
   assert.match(helpRes.messages[0].text, /查 .*数字好友码/);
-  assert.ok(helpLines.length <= 15, `help has too many lines: ${helpLines.length}`);
   assert.match(helpRes.messages[0].text, /\/steam 绑定/);
   assert.match(helpRes.messages[0].text, /\/steam 状态/);
   assert.match(helpRes.messages[0].text, /\/steam 播报/);
