@@ -348,6 +348,21 @@
         "mcp.json": "0b1265c7b0f94d19c2d29efe87d54a8acfdbcde0"
       }
     },
+    "plugins/arxiv_card": {
+      "version": "4d5c1a83ceab4832f0f899aa9a29e43b83680c125ddf645b2476b83c8ec4578c",
+      "files": {
+        "main.cjs": "1615ea539f8f9e9629e112375e5ac37f2c53a086",
+        "parse.py": "d9ef767b405f089c9d830bfb91b4fecea6f53b28",
+        "plugin.json": "df8ba3b4b8b2522f2aa2f52fd76636df3e890d4a",
+        "render.cjs": "2ca33d54f3ffb62c5f9944a44ba16457c4be922a",
+        "test.cjs": "d198e5581c1d6b8df54c704914b5a2cc997f648e"
+      },
+      "release": {
+        "source": "home",
+        "revision": "8cf4c01721e911f7197d515a880d81e24240b1d1565ba74c78c2485bfad45bd4",
+        "version": "4d5c1a83ceab4832f0f899aa9a29e43b83680c125ddf645b2476b83c8ec4578c"
+      }
+    },
     "plugins/bilibili_card": {
       "version": "3ae808e25aa443bd62e7af179c1be2433645ced18a0bda5c3d5e4d8ca3604044",
       "dependencies": [

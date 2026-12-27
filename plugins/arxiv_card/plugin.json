@@ -1,0 +1,6 @@
+{
+  "name": "arxiv_card",
+  "description": "自动预览 arXiv 论文摘要和 PDF 链接",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}
