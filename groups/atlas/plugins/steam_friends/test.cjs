@@ -12,36 +12,6 @@ const plugin = require("./main.cjs");
 // Original Community-only fixtures never make a network request. New tests
 // inject a gateway transport and exercise the real Web API dispatch path.
 const steamPlugin = { ...plugin, apply: (ctx, config) => plugin.apply(ctx, { fetchSummaries: null, ...config }) };
-test("incoming Steam invitations are accepted silently with broadcasts off and rescheduled before failure", async t => {
-  const harness = await createTestContext();
-  t.after(() => harness.dispose());
-  let calls = 0;
-  await harness.load({
-    name: "invitation_fixture",
-    apply(ctx) {
-      ctx.set("steam", {
-        async call(method) {
-          assert.equal(method, "Friends.AcceptNext");
-          calls++;
-          if (calls === 2) throw new Error("not_online");
-          return { accepted: calls === 1 };
-        },
-      });
-    },
-  });
-  await harness.load(steamPlugin, makeTmpPaths(t));
-  const wake = (scene = "group") => harness.wake("steam-invitations", {}, { plugin: "steam_friends", scene });
-  await wake("dm");
-  assert.equal(calls, 0);
-  assert.equal((await wake()).messages.length, 0);
-  assert.equal(harness.wakes.length, 2);
-  await assert.rejects(wake(), /not_online/);
-  assert.equal(harness.wakes.length, 3);
-  assert.equal((await wake()).messages.length, 0);
-  assert.equal(calls, 3);
-  assert.equal(harness.wakes.length, 4);
-  assert.ok(harness.wakes.every(item => item.key === "steam-invitations"));
-});
 const { createTitleResolver, displayName, displayEvent, displayCapsule, localizedCovers } = require("./game_titles.cjs");
 const { appIdFromUrl, normalizeAppId } = require("./steam_profile.cjs");
 
@@ -946,7 +916,8 @@ test("bind, quick-bind, update, list, find (keyword & @mention), unbind, invalid
       permission: "all",
     },
   ]);
-  assert.equal(harness.hasMiddleware(), true);
+  assert.equal(harness.hasMiddleware(), false);
+  assert.equal(harness.hasStartupListener(), true);
   const ordinary = await harness.message("正常群聊");
   assert.equal(ordinary.passthrough, true);
   assert.equal(ordinary.messages.length, 0);
@@ -1656,7 +1627,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
     ],
   ]);
 
-  const harness = await createTestContext();
+  const harness = await createTestContext({ now: nowMs });
   t.after(() => harness.dispose());
   await harness.load(steamProvider({
     call: async method => {
@@ -1707,7 +1678,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
 
   // Poll 1 (baseline): silent, stores gameImageUrl in snapshot
   nowMs += 180_000;
-  const poll1 = await harness.wake("steam-poll");
+  const poll1 = await harness.wake("steam-poll", {}, { scope: "conversation" });
   assert.equal(poll1.messages.length, 0);
   const state1 = JSON.parse(fs.readFileSync(statePath, "utf8"));
   assert.equal(
@@ -1741,7 +1712,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
     privacyState: "public",
   });
 
-  const poll2 = await harness.wake("steam-poll");
+  const poll2 = await harness.wake("steam-poll", {}, { scope: "conversation" });
   assert.equal(poll2.messages.length, 1);
   assert.equal(poll2.messages[0].elements[0].type, "image");
   const notifyImgPath = poll2.messages[0].elements[0].attrs.path;
@@ -1768,7 +1739,7 @@ test("/steam 播报 and steam-poll send merged Steam toast image, preserve stop 
     avatarUrl: "https://avatars.fastly.steamstatic.com/beta.jpg",
     privacyState: "public",
   });
-  const poll3 = await harness.wake("steam-poll");
+  const poll3 = await harness.wake("steam-poll", {}, { scope: "conversation" });
   assert.equal(poll3.messages.length, 1);
   assert.match(poll3.messages[0].text, /💤 群友C（Gamma） 已退出 空洞骑士（本次游玩 25 分钟，当前在线）/);
 
@@ -1974,11 +1945,15 @@ test("wake renews steam-poll on fetch/send errors and enforces internal poll & r
     })
   );
 
+  await runtime.dispatchEvent("startup", {
+    runId: "restore", plugin: "steam_friends", event: { revision: "rev-timeout-test" },
+    sessionData: { conversationId: "qq:test:group:g1", scene: "group" },
+  });
   const runWake = () =>
-    runtime.dispatchWake({
+    runtime.dispatchEvent("wake", {
       runId: `wake-${Date.now()}-${Math.random()}`,
       plugin: "steam_friends",
-      event: { key: "steam-poll", scheduledAt: new Date(nowMs).toISOString(), payload: { poll: true } },
+      event: { scope: "conversation", key: "steam-poll", scheduledAt: new Date(nowMs).toISOString(), payload: { poll: true } },
       sessionData: {
         conversationId: "qq:test:group:g1",
         scene: "group",
@@ -2156,18 +2131,18 @@ async function pollingHarness(t, { steam, paths = makeTmpPaths(t), config = {}, 
   });
   let serial = 0;
   const data = (userId = "u1") => ({ conversationId: "qq:test:group:poll", scene: "group", sender: { userId, displayName: userId } });
-  h.wake = (signal, payload = {}) => runtime.dispatchWake({
+  h.wake = (signal, payload = {}) => runtime.dispatchEvent("wake", {
     runId: `tick-${++serial}`, plugin: "steam_friends", signal,
-    event: { key: KEY, payload, scheduledAt: new Date(time.now).toISOString() }, sessionData: data("system"),
+    event: { scope: "conversation", key: KEY, payload, scheduledAt: new Date(time.now).toISOString() }, sessionData: data("system"),
   });
   h.cmd = (rawArgs, userId) => runtime.dispatchCommand({
     runId: `cmd-${++serial}`, plugin: "steam_friends", command: "steam", rawArgs, sessionData: data(userId),
   });
   h.message = () => runtime.dispatchMiddleware({ dispatchId: `msg-${++serial}`, sessionData: data() });
   assert.equal(h.wakes.length, 0, "no unscoped wake on ready");
-  const initDispatch = await h.message();
-  assert.equal(initDispatch.consumed, false);
-  assert.ok(initDispatch.outcomes.every(o => o.sentCount === 0 && !o.error));
+  await runtime.dispatchEvent("startup", {
+    runId: "startup", plugin: "steam_friends", event: { revision }, sessionData: data(),
+  });
   return h;
 }
 
@@ -2176,8 +2151,8 @@ test("two hosts, duplicate wakes and reload preserve the same deadline and fetch
   assert.equal(a.wakes.length, 1);
   const first = a.wakes[0].payload;
   const b = await pollingHarness(t, { paths: a.paths, time: a.time, init: false });
-  assert.equal(b.wakes.length, 0);
-  assert.ok(a.wakes[0].dispatchId && a.wakes[0].bgId);
+  assert.deepEqual(b.wakes, a.wakes);
+  assert.equal(a.wakes[0].scope, "conversation");
   assert.equal(a.state().poll.restoreConfirmedAt, a.time.now);
   await Promise.all([a.wake(undefined, first), b.wake(undefined, first), a.wake(undefined, first)]);
   assert.equal(a.sent.length + b.sent.length, 1);
@@ -2188,7 +2163,7 @@ test("two hosts, duplicate wakes and reload preserve the same deadline and fetch
   a.tick(30_000);
   await b.wake(undefined, first);
   assert.equal(a.fetches.length + b.fetches.length, 1);
-  assert.equal(a.state().poll.skipped, 2);
+  assert.equal(a.state().poll.history.length, 1);
   const count = a.wakes.length;
   await a.fork.dispose();
   assert.equal(a.wakes.length, count);
@@ -2219,7 +2194,8 @@ test("repeated enable during fetch does not drop changes, refresh timestamps, or
   h.tick(25_000);
   await Promise.all([h.cmd("播报 开"), h.cmd("watch on")]);
   assert.deepEqual(h.state(), before);
-  assert.equal(h.wakes.length, count);
+  assert.equal(h.wakes.length, count + 2);
+  assert.ok(h.wakes.slice(count).every(w => w.scope === "conversation" && Date.parse(w.at) === before.poll.nextAt));
   release.resolve();
   await pending;
   assert.equal(h.sent.length, 1);
@@ -2424,15 +2400,16 @@ test("failure during upgrade dispatch is retried once and an explicit enable res
   assert.equal(h.sent.length, 1);
 });
 
-test("a cancelled or lost timer cannot be resurrected by ordinary messages or same-version host reloads", async (t) => {
+test("ordinary messages leave a lost timer alone, startup repairs it and disabled watches stay off", async t => {
   const h = await pollingHarness(t);
   h.tick(3 * INTERVAL);
   const before = h.state();
   assert.equal((await h.message()).outcomes.length, 0);
   assert.equal(h.wakes.length, 1);
   const same = await pollingHarness(t, { time: h.time, paths: h.paths, init: false });
-  assert.equal(same.wakes.length, 0);
-  assert.deepEqual(same.state(), before);
+  assert.equal(same.wakes.length, 1);
+  assert.equal(same.wakes[0].payload.due, before.poll.nextAt);
+  assert.deepEqual(same.state().snapshots, before.snapshots);
   await same.cmd("播报 关");
   const next = await pollingHarness(t, { time: h.time, paths: h.paths, init: false, revision: "next" });
   assert.equal(next.wakes.length, 0);
@@ -2613,9 +2590,9 @@ test("long switch titles and Rich Presence grow independently but remain bounded
 
 test("offline SDK delivers real PNGs for a status command and a merged wake without consuming transitions", async (t) => {
   const paths = makeTmpPaths(t);
-  const harness = await createTestContext();
-  t.after(() => harness.dispose());
   let now = Date.parse("2026-12-10T10:30:00Z");
+  const harness = await createTestContext({ now: now });
+  t.after(() => harness.dispose());
   let changed = false;
   const storeImage = "https://shared.fastly.steamstatic.com/apps/42/capsule_231x87.jpg";
   await harness.load(steamProvider({
@@ -2653,15 +2630,15 @@ test("offline SDK delivers real PNGs for a status command and a merged wake with
   await harness.command("/steam 76561198000000012", { userId: "demo-b", username: "乙" });
   await harness.command("/steam 播报 开");
   now += 180_000;
-  assert.equal((await harness.wake("steam-poll")).messages.length, 0);
+  assert.equal((await harness.wake("steam-poll", {}, { scope: "conversation" })).messages.length, 0);
   const baseline = fs.readFileSync(paths.statePath, "utf8");
   changed = true;
   checkCard(await harness.command("/steam 状态"), "status-", STATUS_CARD_WIDTH);
   assert.equal(fs.readFileSync(paths.statePath, "utf8"), baseline);
   now += 180_000;
-  checkCard(await harness.wake("steam-poll"), "notify-", NOTIFY_CARD_WIDTH);
+  checkCard(await harness.wake("steam-poll", {}, { scope: "conversation" }), "notify-", NOTIFY_CARD_WIDTH);
   now += 180_000;
-  assert.equal((await harness.wake("steam-poll")).messages.length, 0);
+  assert.equal((await harness.wake("steam-poll", {}, { scope: "conversation" })).messages.length, 0);
 });
 
 test("both card styles use local fonts, load missing ranges on demand, and preserve literal symbols", async () => {
@@ -3112,9 +3089,9 @@ test("store art uses the matching Simplified Chinese capsule, then smaller capsu
 
 test("old English disk cache cannot shadow localized switch, status and stop capsules; snapshots keep raw URLs", async t => {
   const paths = makeTmpPaths(t);
-  const harness = await createTestContext();
-  t.after(() => harness.dispose());
   let now = Date.parse('2026-12-13T11:46:00Z');
+  const harness = await createTestContext({ now: now });
+  t.after(() => harness.dispose());
   const old = id => `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${id}/capsule_231x87.jpg`;
   const oldCache = createImageCache({ cacheDir: paths.cacheDir, now: () => now, fetchBuffer: async () => TINY_PNG });
   for (const id of [4150720, 2835570]) await oldCache.getGameCapsuleDataUri(old(id));
@@ -3147,14 +3124,14 @@ test("old English disk cache cannot shadow localized switch, status and stop cap
   for (let i = 1; i <= 2; i++) await harness.command(`/steam 7656119800000001${i}`, { userId: `u${i}`, username: `Demo${i}` });
   await harness.command('/steam 播报 开');
   now += INTERVAL;
-  await harness.wake(KEY);
+  await harness.wake(KEY, {}, { scope: "conversation" });
   assert.deepEqual(calls, []);
   const baseline = JSON.parse(fs.readFileSync(paths.statePath));
   delete baseline.snapshots.u1.appId; // old snapshot
   fs.writeFileSync(paths.statePath, JSON.stringify(baseline));
   app = 4150720;
   now += 2 * INTERVAL;
-  await harness.wake(KEY);
+  await harness.wake(KEY, {}, { scope: "conversation" });
   const switched = cards[0][0];
   assert.equal(switched.gameName, '酒鬼女神的酒诡');
   assert.equal(switched.prevGame, '恶魔轮盘');
@@ -3166,9 +3143,9 @@ test("old English disk cache cannot shadow localized switch, status and stop cap
   assert.deepEqual(status[0].map(x => x.gameImageDataUri), [uri(4150720), uri(2835570)]);
   app = null;
   now += INTERVAL;
-  await harness.wake(KEY);
+  await harness.wake(KEY, {}, { scope: "conversation" });
   now += INTERVAL;
-  await harness.wake(KEY);
+  await harness.wake(KEY, {}, { scope: "conversation" });
   assert.equal(cards[1][0].kind, 'stop');
   assert.equal(cards[1][0].gameImageDataUri, uri(4150720));
   assert.equal(cards[1][0].prevGame, '酒鬼女神的酒诡');
@@ -3422,7 +3399,7 @@ test("SteamKit2 migrates an enabled timer in place, keeps one roster read per po
   await h.cmd("播报 开");
   assert.equal(h.state().poll.nextAt, due);
   const other = await pollingHarness(t, opts);
-  assert.equal(other.wakes.length, 0);
+  assert.equal(Date.parse(other.wakes[0].at), due);
   other.tick(TICK);
   const payload = h.wakes.at(-1).payload;
   await Promise.all([h.wake(undefined, payload), other.wake(undefined, payload)]);
@@ -3859,52 +3836,222 @@ test("SteamKit2 poll timeout, private fallback, fresh baseline and unavailable A
   assert.equal(h.last().steamkit2,1);
 });
 
-test("SteamKit2 invitation migration restores the existing group wake once per release across hosts, independent of watch", async t => {
-  const paths=makeTmpPaths(t);
-  let accepts=0;
-  const steam={call:async method=>{assert.equal(method,"Friends.AcceptNext");accepts++;return {accepted:true};}};
-  const previous="08b1cacc7a226316490c1fd08653a4cc3ca11a8bc744ed64a6c26a7ac8d0c48b";
-  fs.writeFileSync(paths.statePath,JSON.stringify({watchEnabled:false,snapshots:{keep:{onlineState:"online"}},
-    poll:{ initializedRevision:previous }}));
-  const start=async()=>{
-    const h=await createTestContext();t.after(()=>h.dispose());
-    await h.load(steamProvider(steam));await h.load(plugin,paths);
-    return h;
-  };
-  const [one,two]=await Promise.all([start(),start()]);
-  await one.message("hello",{scene:"dm"});assert.deepEqual(one.wakes,[]);
-  const a=Date.now();
-  await Promise.all([one.message("test"),two.message("hello")]);
-  await one.message("again");await two.message("again");
-  const reload=await start();await reload.message("hello");
-  const all=[...one.wakes,...two.wakes,...reload.wakes];
-  assert.equal(all.length,1);assert.equal(all[0].key,"steam-invitations");
-  assert.ok(Date.parse(all[0].at)>=a+30000&&Date.parse(all[0].at)<=Date.now()+30000);
-  assert.equal(accepts,0);assert.equal(one.sent.length+two.sent.length+reload.sent.length,0);
-  const state=JSON.parse(fs.readFileSync(paths.statePath));
-  assert.equal(state.invitationRevision,"test");assert.equal(state.watchEnabled,false);
-  assert.equal(state.snapshots.keep.onlineState,"online");
-  await reload.wake("steam-invitations",{},{plugin:"steam_friends"});
-  assert.equal(accepts,1);assert.equal(reload.sent.length,0);
-  assert.equal(reload.wakes.length,2);assert.ok(Date.parse(reload.wakes[1].at)<=Date.now()+3000);
-  const fresh=await createTestContext();t.after(()=>fresh.dispose());
-  await fresh.load(steamProvider(steam));await fresh.load(plugin,makeTmpPaths(t));
-  await fresh.message("hello");assert.deepEqual(fresh.wakes,[]);
+async function scheduledSteam(t, { state, steam, scene = "group", bound = false }) {
+  const paths = makeTmpPaths(t);
+  const h = await createTestContext({ now: Date.parse("2026-12-20T00:00:00Z"), scene });
+  t.after(() => h.dispose());
+  if (state) fs.writeFileSync(paths.statePath, JSON.stringify(state));
+  if (bound) fs.writeFileSync(paths.dataPath, JSON.stringify({
+    version: 1, records: { u1: { userId: "u1", displayName: "Member", steamId64: user1,
+      friendCode: "101", updatedAt: new Date(h.now).toISOString() } },
+  }));
+  await h.load(steamProvider(steam));
+  await h.load(steamPlugin, {
+    ...paths, fetchStore: storeFixture, fetchTitle: emptyTitleSearch,
+    fetchImageBuffer: async () => TINY_PNG, renderNotifyCard: async () => ({ png: TINY_PNG }),
+  });
+  const read = () => JSON.parse(fs.readFileSync(paths.statePath));
+  function due(ms) {
+    assert.equal(h.pendingWakes.length, 1);
+    const [wake] = h.pendingWakes;
+    assert.equal(wake.key, KEY);
+    assert.equal(wake.scope, "conversation");
+    assert.equal(wake.actorId, null);
+    assert.equal(Date.parse(wake.at), h.now + ms);
+    return wake;
+  }
+  async function tick(ms) {
+    const results = await h.advance(ms);
+    assert.equal(results.length, 1);
+    assert.equal(results[0].error, null);
+    return results[0];
+  }
+  return { h, read, due, tick };
+}
+
+test("startup restores only existing group invitations, independently of a disabled watch", async t => {
+  const previous = "08b1cacc7a226316490c1fd08653a4cc3ca11a8bc744ed64a6c26a7ac8d0c48b";
+  let accepts = 0;
+  const steam = { async call(method) {
+    assert.equal(method, "Friends.AcceptNext");
+    return { accepted: ++accepts === 1 };
+  } };
+  const state = { watchEnabled: false, poll: { initializedRevision: previous },
+    snapshots: { keep: { onlineState: "online" } } };
+  const { h, read, due, tick } = await scheduledSteam(t, { state, steam });
+  await h.message("hello");
+  assert.deepEqual(h.wakes, []);
+  await h.startup();
+  due(TICK);
+  await h.startup();
+  await h.message("again");
+  assert.equal(h.wakes.length, 1);
+  assert.equal(accepts, 0);
+  assert.equal(read().invitationRevision, "test");
+  assert.deepEqual(read().snapshots, state.snapshots);
+  await tick(TICK);
+  due(3_000);
+  await h.restart();
+  due(3_000);
+  await tick(3_000);
+  assert.equal(accepts, 2);
+  assert.equal(h.sent.length, 0);
+  for (const options of [{ scene: "dm", state }, {}]) {
+    const fresh = await scheduledSteam(t, { steam, ...options });
+    await fresh.h.startup();
+    await fresh.h.wake("steam-invitations");
+    await fresh.h.wake(KEY, {}, { scope: "conversation" });
+    assert.deepEqual(fresh.h.pendingWakes, []);
+  }
+  assert.equal(accepts, 2);
 });
 
-test("SteamKit2 invitation migration and enabled poll both re-arm, then survive watch changes and another host",async t=>{
-  const paths=makeTmpPaths(t);
-  let accepts=0;
-  const steam={call:async method=>{if(method==="Friends.List")return [];accepts++;return {accepted:false};}};
-  const opts={paths,steam,config:tickConfig(async()=>summariesResponse([])),init:false,revision:"new"};
-  fs.writeFileSync(paths.statePath,JSON.stringify({watchEnabled:true,poll:{initializedRevision:"old"},invitationRevision:"old"}));
-  const h=await pollingHarness(t,opts);
-  assert.deepEqual(h.wakes.map(w=>w.key).sort(),["steam-invitations","steam-poll"]);
-  assert.equal(h.state().poll.initializedRevision,"new");assert.equal(h.state().invitationRevision,"new");
-  await h.cmd("播报 关");await h.cmd("播报 开");
-  assert.equal(h.wakes.filter(w=>w.key==="steam-invitations").length,1);
-  const other=await pollingHarness(t,opts);
-  assert.equal(other.wakes.length,0);assert.equal(accepts,0);
+test("two hosts claim a shared invitation only once, including a lost fast follow-up", async t => {
+  const paths = makeTmpPaths(t);
+  fs.writeFileSync(paths.statePath, JSON.stringify({ invitationRevision: "old" }));
+  let accepts = 0;
+  const steam = { async call(method) {
+    assert.equal(method, "Friends.AcceptNext");
+    // Both bridges lose the attempt to move the already armed 30s timer.
+    first.scheduleErrors = second.scheduleErrors = 2;
+    return { accepted: ++accepts === 1 };
+  } };
+  const first = await pollingHarness(t, { paths, init: false, steam });
+  const second = await pollingHarness(t, { paths, init: false, steam, time: first.time });
+  const payload = first.wakes[0].payload;
+  first.tick(TICK);
+  await Promise.all([first.wake(undefined, payload), second.wake(undefined, payload)]);
+  assert.equal(accepts, 1);
+  assert.equal(first.sent.length + second.sent.length, 0);
+  const guard = [...first.wakes, ...second.wakes].find(w => w.payload.due === first.time.now + TICK);
+  assert.ok(guard);
+  first.scheduleErrors = 0;
+  first.tick(TICK);
+  await first.wake(undefined, guard.payload);
+  assert.equal(accepts, 1);
+  assert.equal(Date.parse(first.wakes.at(-1).at), first.time.now + 5_000);
+  first.tick(5_000);
+  await first.wake(undefined, first.wakes.at(-1).payload);
+  assert.equal(accepts, 2);
+});
+
+test("one conversation wake survives upgrade, restart and different senders without repeating a transition", async t => {
+  let invites = 0, lists = 0;
+  const steam = { async call(method) {
+    if (method === "Friends.AcceptNext") return { accepted: ++invites === 1 };
+    assert.equal(method, "Friends.List");
+    lists++;
+    return [live(user1, { game: lists === 1 ? null : liveGame() })];
+  } };
+  const { h, due, tick, read } = await scheduledSteam(t, {
+    state: { watchEnabled: true, invitationRevision: "old", poll: { initializedRevision: "old" } },
+    bound: true, steam,
+  });
+  await h.startup();
+  const first = due(TICK);
+  for (const userId of ["u1", "u2"]) await h.command("/steam 播报 开", { userId });
+  due(TICK);
+  await h.advance(10_000);
+  await h.upgrade(steamPlugin);
+  due(20_000);
+  assert.equal(lists + invites, 0);
+  await tick(20_000);
+  assert.equal(lists, 1);
+  assert.equal(invites, 1);
+  due(3_000);
+  await h.wake(KEY, first.payload, { scope: "conversation" });
+  assert.equal(invites, 1);
+  await tick(3_000);
+  assert.equal(lists, 1);
+  assert.equal(invites, 2);
+  due(27_000);
+  const second = await tick(27_000);
+  assert.equal(second.messages.length, 1);
+  const saved = read().snapshots;
+  await h.restart();
+  await h.upgrade(steamPlugin);
+  assert.deepEqual(read().snapshots, saved);
+  assert.equal((await tick(TICK)).messages.length, 0);
+  assert.equal(lists, 3);
+  await h.command("/steam 播报 关", { userId: "u2" });
+  await tick(TICK);
+  assert.equal(lists, 3);
+  assert.equal(invites, 4);
+  due(60_000);
+  h.stop();
+  await h.command("/steam 播报 关");
+  await h.restart();
+  await h.upgrade(steamPlugin);
+  await h.message("hello");
+  assert.equal(h.pendingWakes.length, 0);
+  await h.command("/steam 播报 开");
+  due(TICK);
+});
+
+test("an empty watch sleeps between the last unbind and a new binding", async t => {
+  const steam = { async call(method) {
+    assert.equal(method, "Friends.List");
+    return [live(user1)];
+  } };
+  const { h, read, due, tick } = await scheduledSteam(t, { steam });
+  await h.startup();
+  await h.command("/steam 播报 开");
+  assert.equal(h.pendingWakes.length, 0);
+  await h.command("/steam " + user1, { userId: "u1" });
+  due(TICK);
+  assert.equal((await tick(TICK)).messages.length, 0);
+  assert.equal(read().snapshots.u1.steamId64, user1);
+  await h.command("/steam 解绑", { userId: "u1" });
+  assert.equal(read().watchEnabled, true);
+  assert.equal(h.pendingWakes.length, 0);
+  await h.restart();
+  assert.equal(h.pendingWakes.length, 0);
+  await h.command("/steam " + user1, { userId: "u2" });
+  due(TICK);
+  await tick(TICK);
+  assert.deepEqual(Object.keys(read().snapshots), ["u2"]);
+});
+
+test("independent bounded outage backoff survives restart, preserves snapshots and resumes at normal cadence", async t => {
+  let lists = 0, invites = 0;
+  const steam = { async call(method) {
+    if (method === "Friends.List") {
+      if (++lists > 1 && lists < 5) throw new Error("offline");
+      return [live(user1, { game: lists === 1 ? null : liveGame() })];
+    }
+    assert.equal(method, "Friends.AcceptNext");
+    if (++invites > 2 && invites < 7) throw new Error("offline");
+    return { accepted: false };
+  } };
+  const { h, due, tick, read } = await scheduledSteam(t, {
+    state: { watchEnabled: true, invitationRevision: "old" }, bound: true, steam,
+  });
+  await h.startup();
+  await tick(TICK);
+  const baseline = read().snapshots;
+  await tick(TICK);
+  await tick(TICK);
+  assert.equal(read().poll.nextAt, h.now + 60_000);
+  await h.restart();
+  due(TICK);
+  await tick(TICK);
+  assert.deepEqual([lists, invites], [3, 3]);
+  await tick(TICK);
+  assert.equal(read().poll.nextAt, h.now + 120_000);
+  assert.deepEqual(read().snapshots, baseline);
+  due(60_000);
+  await tick(60_000);
+  assert.equal(read().invitations.nextAt, h.now + 120_000);
+  assert.equal((await tick(60_000)).messages.length, 1);
+  due(TICK);
+  assert.equal(read().poll.failures, undefined);
+  for (let i = 0; i < 2; i++) assert.equal((await tick(TICK)).messages.length, 0);
+  assert.equal(read().invitations.nextAt, h.now + 120_000);
+  await h.restart();
+  for (let i = 0; i < 4; i++) assert.equal((await tick(TICK)).messages.length, 0);
+  assert.equal(invites, 7);
+  assert.equal(read().invitations.failures, undefined);
+  assert.equal(read().invitations.nextAt, h.now + TICK);
 });
 
 test("SteamKit2 detail/list and image or text status delivery recheck a binding removed during I/O", async t => {
@@ -5061,4 +5208,87 @@ test('Steam fallback cache retries ITAD after cooldown and retains its original 
   recovered = true; clock += 900_000;
   assert.equal((await value('估价 1')).steamLow, 500);
   assert.equal(fallback, 1);
+});
+
+test('估价 tries independently hashed Steam headers, then legacy art, without following external paths', async t => {
+  const small = 'a'.repeat(40) + '/capsule_231x87_schinese.jpg';
+  const header = 'b'.repeat(40) + '/header_schinese.jpg';
+  const images = [];
+  const { value } = await accountHarness(t, {
+    fetchPrices: flatPrices,
+    fetchStoreItems: () => storeItems(
+      storeItem(1, { assets: { small_capsule: small, header } }),
+      storeItem(2, { assets: { small_capsule: '../1/' + small, header: 'https://bad.invalid/header.jpg' } }),
+      storeItem(3, { assets: { small_capsule: small, header: header + '?x' } }),
+      storeItem(4, { assets: { header } }),
+    ),
+    fetchImageBuffer: async (url, opts) => {
+      images.push([url, opts.followRedirects]);
+      if (url.endsWith(small)) return Buffer.from('<html>not a picture</html>');
+      return TINY_PNG;
+    },
+  }, () => libraryReply([owned(1, 5), owned(2), owned(3), owned(4)]));
+  const report = await value('估价 42');
+  const modern = 'https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/';
+  const legacy = id => `https://cdn.fastly.steamstatic.com/steam/apps/${id}/capsule_231x87.jpg`;
+  assert.deepEqual(images.map(([url]) => url).sort(), [modern + '1/' + small, modern + '1/' + header,
+    legacy(2), modern + '3/' + small, legacy(3), modern + '4/' + header].sort());
+  assert.ok(images.every(([, follow]) => follow === false));
+  assert.equal(report.initial, 400);
+  for (const g of [...report.expensive, ...report.longest]) assert.match(g.gameImageDataUri, /^data:image\/png;/);
+});
+
+test('估价 warms ten ranked games, keeps even queued stale thumbnails on timeout and retries after recovery', async t => {
+  const games = Array.from({ length: 10 }, (_, i) => owned(i + 1, i * 30));
+  const images = [];
+  let now = Date.now(), stall = false;
+  const { value } = await accountHarness(t, {
+    now: () => now, fetchPrices: flatPrices, coverTimeoutMs: 60,
+    fetchStoreItems: () => storeItems(...games.map(({ appid }) => storeItem(appid,
+      { assets: { small_capsule: 'c'.repeat(40) + '/capsule_231x87.jpg' } }))),
+    fetchImageBuffer: async (url, { signal }) => {
+      images.push(url);
+      if (stall) return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      return TINY_PNG;
+    },
+  }, () => libraryReply(games));
+  const check = async () => {
+    const report = await value('估价 42');
+    assert.equal(report.initial, 1000);
+    assert.equal([...report.expensive, ...report.longest].filter(g => g.gameImageDataUri).length, 10);
+  };
+  await check();
+  await check();
+  assert.equal(images.length, 10);
+  now += GAME_IMAGE_TTL_MS + 1;
+  stall = true;
+  const timer = setTimeout(() => {}, 1000);
+  t.after(() => clearTimeout(timer));
+  await check();
+  assert.equal(images.length, 15); // Five workers time out; last five never run.
+  stall = false;
+  await check();
+  assert.equal(images.length, 25); // No negative caching or TTL extension on timeout.
+});
+
+test('估价 rechecks assets for a newly ranked app after free-only metadata, preserving free count', async t => {
+  const all = Array.from({ length: 36 }, (_, i) => owned(i + 1));
+  let games = all;
+  const requests = [], images = [];
+  const { value } = await accountHarness(t, {
+    fetchPrices: url => JSON.stringify(Object.fromEntries(storeIds(url).map(id => [id, { success: false }]))),
+    fetchStoreItems: url => {
+      const { ids, data_request } = JSON.parse(new URL(url).searchParams.get('input_json'));
+      requests.push([ids.length, data_request.include_assets]);
+      return storeItems(...ids.map(({ appid }) => storeItem(appid, { is_free: true,
+        assets: data_request.include_assets ? { small_capsule: 'capsule_231x87_schinese.jpg' } : undefined })));
+    },
+    fetchImageBuffer: async url => { images.push(url); return TINY_PNG; },
+  }, () => libraryReply(games));
+  assert.equal((await value('估价 42')).free, 36);
+  games = [owned(36, 12)];
+  const report = await value('估价 43');
+  assert.deepEqual(requests, [[35, true], [1, false], [1, true]]);
+  assert.equal(report.free, 1);
+  assert.deepEqual(images, ['https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/36/capsule_231x87_schinese.jpg']);
 });

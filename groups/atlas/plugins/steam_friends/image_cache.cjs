@@ -142,12 +142,12 @@ function combineSignals(timeoutMs, externalSignal) {
   return externalSignal || timeoutSignal;
 }
 
-async function fetchBufferWithCurl(url, { timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS, signal } = {}) {
+async function fetchBufferWithCurl(url, { timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS, signal, followRedirects = true } = {}) {
   const maxSeconds = String(Math.max(1, Math.ceil(timeoutMs / 1000)));
   const { stdout } = await execFileAsync(
     "curl",
     [
-      "-fsSL",
+      followRedirects ? "-fsSL" : "-fsS",
       "--max-time",
       maxSeconds,
       "--max-filesize",
@@ -168,7 +168,7 @@ async function fetchBufferWithCurl(url, { timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS, 
   return Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout);
 }
 
-async function defaultFetchBuffer(url, { timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS, signal } = {}) {
+async function defaultFetchBuffer(url, { timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS, signal, followRedirects = true } = {}) {
   const useNodeFetchFirst =
     typeof globalThis.fetch === "function" &&
     (!hasProxyEnv() || process.env.NODE_USE_ENV_PROXY === "1");
@@ -177,7 +177,7 @@ async function defaultFetchBuffer(url, { timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS, s
     try {
       const res = await globalThis.fetch(url, {
         method: "GET",
-        redirect: "follow",
+        redirect: followRedirects ? "follow" : "error",
         signal: combineSignals(timeoutMs, signal),
         headers: {
           "User-Agent": USER_AGENT,
@@ -202,7 +202,7 @@ async function defaultFetchBuffer(url, { timeoutMs = DEFAULT_IMAGE_TIMEOUT_MS, s
     }
   }
 
-  return fetchBufferWithCurl(url, { timeoutMs, signal });
+  return fetchBufferWithCurl(url, { timeoutMs, signal, followRedirects });
 }
 
 function cacheFilePathFor(cacheDir, kind, url) {
@@ -289,7 +289,7 @@ function createImageCache(options = {}) {
     try {
       const stat = fs.statSync(filePath);
       const ageMs = nowFn() - stat.mtimeMs;
-      if (ageMs >= 0 && ageMs < ttlMs) {
+      if (stat.isFile() && stat.size <= MAX_IMAGE_BYTES && ageMs >= 0 && ageMs < ttlMs) {
         const buf = fs.readFileSync(filePath);
         const mime = detectImageMime(buf);
         if (mime) {
@@ -304,6 +304,8 @@ function createImageCache(options = {}) {
 
   function readStaleFromDisk(filePath) {
     try {
+      const stat = fs.statSync(filePath);
+      if (!stat.isFile() || stat.size > MAX_IMAGE_BYTES) return null;
       const buf = fs.readFileSync(filePath);
       const mime = detectImageMime(buf);
       if (mime) {
@@ -315,7 +317,7 @@ function createImageCache(options = {}) {
     return null;
   }
 
-  async function getImageDataUri(url, kind = "avatar", { signal, fallback } = {}) {
+  async function getImageDataUri(url, kind = "avatar", { signal, fallback, followRedirects = true } = {}) {
     const defaultFallback =
       fallback !== undefined
         ? fallback
@@ -342,7 +344,7 @@ function createImageCache(options = {}) {
       return fresh;
     }
 
-    const flightKey = `${cacheDir}::${kind}::${url}`;
+    const flightKey = `${cacheDir}::${kind}::${followRedirects}::${url}`;
     if (inFlight.has(flightKey)) {
       const shared = await inFlight.get(flightKey);
       return shared || defaultFallback;
@@ -350,7 +352,7 @@ function createImageCache(options = {}) {
 
     const promise = (async () => {
       try {
-        const raw = await fetchBuffer(url, { timeoutMs, signal });
+        const raw = await fetchBuffer(url, { timeoutMs, signal, followRedirects });
         const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
         if (buf.length > MAX_IMAGE_BYTES) {
           return null;
@@ -388,6 +390,11 @@ function createImageCache(options = {}) {
     getImageDataUri,
     getAvatarDataUri(url, opts) {
       return getImageDataUri(url, "avatar", opts);
+    },
+    // A batch deadline can fire before a queued download even starts. Peek
+    // without refreshing the timestamp or caching a negative result.
+    peekGameCapsule(url) {
+      return readFreshFromDisk(cacheFilePathFor(getCacheDir(), "game", url), Infinity);
     },
     getGameCapsuleDataUri(url, opts) {
       return getImageDataUri(url, "game", opts);

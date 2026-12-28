@@ -229,7 +229,7 @@
       }
     },
     "groups/atlas/plugins/steam_friends": {
-      "version": "28979d138ce03de0b2f63b421a699b0e15d90dfe4b6de7659fc83003585f3ca5",
+      "version": "5b1b5a798d08ba2a6ae9f9be10b3d1e794c761d193eada0da2f78dd51be0abe9",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -243,11 +243,11 @@
       ],
       "release": {
         "source": "standalone",
-        "revision": "943c6f3c7e1f9497fe2648ef2a4331f64e1a775aa4c4ec52f7310fc5df268ad7",
-        "version": "28979d138ce03de0b2f63b421a699b0e15d90dfe4b6de7659fc83003585f3ca5"
+        "revision": "3dc00447dc1ccb9313e2f4bde2f0686b456ea189cabe76725eb231976caaf014",
+        "version": "5b1b5a798d08ba2a6ae9f9be10b3d1e794c761d193eada0da2f78dd51be0abe9"
       },
       "files": {
-        "README.md": "e21c7d2f31b5c997b6693eccd9f435ceffcdc32e",
+        "README.md": "6112b0425a3f486063cc20938e6ef1e15b193885",
         "accounts.cjs": "9581929fb44d24ffd57cb719c892a0fcd2db27bd",
         "card_fonts.cjs": "8047f94c707db096bf1267abaed2c8ff2b8836ec",
         "fonts/NOTICE.txt": "37f694ef5606236395be0bf889b8705d39ea2437",
@@ -274,20 +274,20 @@
         "fonts/RadicalExtension.woff2": "84866c0bc5dc65c8dcca53c6448a64a3777cc2e7",
         "fonts/index.json": "e68e649b4bef71423b583cb09c792b4ef95478ed",
         "game_titles.cjs": "dcc7603a93f292979157be84c417aa428b774d12",
-        "image_cache.cjs": "f7d8ce43d3237ef903c865b1f7389807e54756c9",
+        "image_cache.cjs": "38dd23bd26a2944088f2e84dc2826e3156e517bb",
         "itad.cjs": "f2f95a29a3c39dfeb23a37a705a80b36a82919e8",
-        "library_value.cjs": "a831428306c91b63f88a73481363e14f4e529a57",
-        "main.cjs": "089457ac0139aa861f075973bea2ac920c5b76ed",
+        "library_value.cjs": "d7e3766c74b6dde989a7ff97a5074d019eedfbc9",
+        "main.cjs": "dd99f1b07ad3ee6ae7f97930df00f1ae52197673",
         "player_summaries.cjs": "9d55515e2e6b2fa44b5bce631d9b1cb1fc9a3a2f",
-        "plugin.json": "8241d6b3100c54cdb42a206a44dd0b861c475410",
-        "poll.cjs": "735a0520a6cd18570e3b20c0798990dffa7e5ac1",
+        "plugin.json": "786c68cd0e02ba92b97cbd9e85b31223362b0f88",
+        "poll.cjs": "62ea49c1f75020e3ee2ea6e60905f1132b4a0609",
         "presence.cjs": "783c64a867f053c40bff6d5edca76dd30848ddea",
         "render_card.cjs": "7845c752017658d75104d8d4ecc0146c675ba20b",
         "rich_presence.cjs": "0f35ddb56836ff1cdbd0b99cccd4dc5d40154041",
         "steam_id.cjs": "8b79c68632063a92298afd52e924c84727267d19",
         "steam_profile.cjs": "f9f504e2456825a51d64761849d8de2a1b064e1b",
-        "store.cjs": "011bc882127b4429c6f9c42fbc7f820834269884",
-        "test.cjs": "7da5dc3e1842ce19bf7b716642bdf9810a7b329a"
+        "store.cjs": "18bb91e3da42ee7e56f15cb9039c2e4f2caf8d5f",
+        "test.cjs": "894a887e80c4ea1264641384c3df24459974cf40"
       }
     },
     "groups/atlas/plugins/tweet_stitch": {

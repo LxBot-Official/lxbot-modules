@@ -3,7 +3,7 @@
 const { createItad } = require("./itad.cjs");
 const path = require("node:path");
 const { setTimeout: delay } = require("node:timers/promises");
-const { bounded, defaultFetchText, normalizeAppId } = require("./steam_profile.cjs");
+const { bounded, defaultFetchText, mapWithConcurrency, normalizeAppId } = require("./steam_profile.cjs");
 const { cleanText, gameFields } = require("./player_summaries.cjs");
 const { atomicWriteJson, readJsonFileOrNull, withStoreLock } = require("./store.cjs");
 
@@ -202,23 +202,68 @@ function createPriceReader(itad, { now, getPaths, fetchPrices = defaultFetchText
   };
 }
 
+// Accept only filenames from this app's validated StoreBrowse item. In
+// particular, header and small_capsule often have *different* asset hashes.
+function storeArt(id, assets) {
+  const base = `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${id}/`;
+  return [assets?.small_capsule, assets?.header].filter(file =>
+    typeof file === "string" && /^(?:[a-f0-9]{32,64}\/)?(?:capsule_231x87|capsule_184x69|header)(?:_schinese)?\.(?:jpg|png|webp)$/i.test(file)
+  ).map(file => base + file);
+}
+
+// Both rankings share at most ten apps. Keep usable disk art even when a
+// worker stalls, the batch deadline wins, or a refresh yields invalid bytes.
+async function loadValueCovers(games, cache, parent, timeoutMs) {
+  const signal = AbortSignal.any([parent, AbortSignal.timeout(timeoutMs)]);
+  for (const game of games) {
+    for (const url of game.coverUrls) {
+      const image = cache.peekGameCapsule?.(url);
+      if (image) { game.gameImageDataUri = image; break; }
+    }
+  }
+  // Start cold misses before refreshes. Give every game a first attempt
+  // before trying alternate URLs; don't multiply the deadline by row count.
+  const queue = [...games].sort((a, b) => Number(!!a.gameImageDataUri) - Number(!!b.gameImageDataUri));
+  for (let round = 0; !signal.aborted; round++) {
+    const pending = queue.filter(g => g.coverUrls[round] && (!round || !g.gameImageDataUri));
+    if (!pending.length) break;
+    await mapWithConcurrency(pending, 5, async game => {
+      if (signal.aborted) return;
+      const attempt = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
+      try {
+        const image = await bounded(() => cache.getGameCapsuleDataUri(game.coverUrls[round], {
+          signal: attempt, fallback: null, followRedirects: false,
+        }), attempt);
+        if (image) game.gameImageDataUri = image;
+      } catch { /* Keep the cached image, or try the next candidate. */ }
+    });
+  }
+  parent.throwIfAborted();
+}
+
 // An empty price_overview also occurs for delisted games. Verify free status
 // separately and fetch the two rankings' localized capsule filenames in bulk.
 // Only app IDs go to the store. A metadata outage must not lose known prices.
-function createStoreReader({ now, fetchStoreItems = defaultFetchText, storeItemsTimeoutMs = 2000 }) {
+function createStoreReader({ now, fetchStoreItems = defaultFetchText, storeItemsTimeoutMs = 4000 }) {
   const recent = new Map();
   let retryAfter = 0;
-  return async (games, parent) => {
+  return async (games, ranked, parent) => {
     const missing = [];
     const apply = (game, info) => {
       game.free = !game.price && info.free;
       if (info.name) game.name = info.name;
-      if (info.capsule) game.capsule = info.capsule;
+      if (ranked.has(game)) game.coverUrls = info.art;
     };
     for (const game of games) {
       const hit = recent.get(game.id);
-      if (hit && hit.expires > now()) apply(game, hit);
-      else missing.push(game);
+      // Later batches only checked free status. A newly ranked game still
+      // needs its own asset lookup; keep known URLs if the store is down.
+      if (hit && hit.expires > now()) {
+        apply(game, hit);
+        if (!ranked.has(game) || hit.art) continue;
+      }
+      if (ranked.has(game)) game.coverUrls = hit?.art;
+      missing.push(game);
     }
     if (!missing.length || now() < retryAfter) return;
     const signal = AbortSignal.any([parent, AbortSignal.timeout(storeItemsTimeoutMs)]);
@@ -235,11 +280,9 @@ function createStoreReader({ now, fetchStoreItems = defaultFetchText, storeItems
           const id = normalizeAppId(item?.appid);
           const game = batch.get(id);
           if (!game || item.success !== 1 || item.item_type !== 0 || normalizeAppId(item.id) !== id) continue;
-          const file = item.assets?.small_capsule;
-          const capsule = typeof file === "string" && /^(?:[a-f0-9]{32,64}\/)?capsule_231x87(?:_schinese)?\.(?:jpg|png|webp)$/i.test(file)
-            ? `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${id}/${file}` : null;
+          const art = input.data_request.include_assets ? storeArt(id, item.assets) : null;
           const name = cleanText(item.name, 256);
-          const info = { expires: now() + TTL, free: item.is_free === true, capsule,
+          const info = { expires: now() + TTL, free: item.is_free === true, art,
             name: /\p{Script=Han}/u.test(name) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name) ? name : null };
           recent.set(id, info);
           if (recent.size > 4096) recent.delete(recent.keys().next().value);
@@ -247,7 +290,7 @@ function createStoreReader({ now, fetchStoreItems = defaultFetchText, storeItems
         }
       }
     } catch (err) {
-      parent.throwIfAborted();
+      // The caller distinguishes its own cancellation from the store budget.
       if (err?.status === 429) retryAfter = now() + 60_000;
     }
   };
@@ -271,6 +314,8 @@ function createPricing(ctx, options) {
     return "暂时查不到这款游戏的 Steam 国区价格，请稍后再试。";
   }
   async function estimateLibrary(steamid, signal) {
+    // Preserve the original worst-case 12s + 60s + 2s pre-render budget.
+    const storeDeadline = AbortSignal.any([signal, AbortSignal.timeout(74_000)]);
     const library = await ownedGames(ctx, steamid, signal);
     signal.throwIfAborted();
     if (typeof library === "string") return library;
@@ -281,11 +326,16 @@ function createPricing(ctx, options) {
     const expensive = priced.sort((a, b) => b.price.initial - a.price.initial).slice(0, 5);
     const longest = games.filter(g => g.minutes).sort((a, b) => b.minutes - a.minutes).slice(0, 5);
     const ranked = new Set([...expensive, ...longest]);
-    await readStore(new Set([...ranked, ...games.filter(g => !g.price)]), signal);
+    await readStore(new Set([...ranked, ...games.filter(g => !g.price)]), ranked, storeDeadline);
     signal.throwIfAborted();
     for (const game of ranked) {
       game.duration = duration(game.minutes);
-      game.capsule ||= gameFields(game.id)?.gameImageUrl;
+      const art = game.coverUrls || [];
+      const legacy = gameFields(game.id)?.gameImageUrl;
+      const urls = new Set(art);
+      if (legacy) urls.add(legacy);
+      if (!art.length) urls.add(`https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${game.id}/header.jpg`);
+      game.coverUrls = [...urls];
     }
     const free = games.filter(g => g.free || g.price?.initial === 0).length;
     const unpriced = games.length - priced.length - free;
@@ -305,4 +355,4 @@ function createPricing(ctx, options) {
   return { estimateLibrary, lookupPrice };
 }
 
-module.exports = { createPricing };
+module.exports = { createPricing, loadValueCovers };

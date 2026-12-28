@@ -33,147 +33,218 @@ function bindingId(record) {
   return createHash("sha256").update(JSON.stringify([accountKey(record), record.steamId64, record.updatedAt])).digest("hex");
 }
 
+const INVITATION_INTERVAL = 30_000;
+const IDLE_INVITATION_INTERVAL = 60_000;
+const DRAIN_INVITATION_INTERVAL = 3_000;
+
+function retryInterval(lane, failed, interval) {
+  if (!failed) {
+    delete lane.failures;
+    return interval;
+  }
+  lane.failures = Math.min((lane.failures || 0) + 1, 3);
+  return Math.max(interval, Math.min(120_000, interval * 2 ** (lane.failures - 1)));
+}
+
 function installPolling(ctx, opts) {
   const { logger, getPaths, wakeKey, pollIntervalMs, pollTimeoutMs, notifyRenderTimeoutMs,
     now, pollReader, computePollTransitions, render } = opts;
   const lifetime = new AbortController();
   let active = null;
   const revision = ctx.pluginMeta?.revision || "local";
-  let checkedRevision = false;
-  const live = (signal) => AbortSignal.any([lifetime.signal, signal]);
+  const live = (signal) => signal ? AbortSignal.any([lifetime.signal, signal]) : lifetime.signal;
   const sameSchedule = (state, plan) => state.watchEnabled &&
     state.poll.epoch === plan.epoch && state.poll.nextAt === plan.nextAt;
 
-  // Use one absolute deadline, also on re-load. Repeating the command or loading
-  // a second instance cannot move an upcoming poll another interval away.
-  async function schedule(plan, signal, restore = false) {
-    const errors = [];
+  // The invitation marker predates the shared timer. Neither a fresh install
+  // nor enabling broadcasts grants permission to accept friend requests.
+  function invitationsEnabled(state, scene) {
+    return scene === "group" && Boolean(state.invitationRevision);
+  }
+
+  function nextWake(state, scene) {
+    const watch = state.watchEnabled && Number.isFinite(state.poll.nextAt) ? state.poll.nextAt : Infinity;
+    const invites = invitationsEnabled(state, scene) ? state.invitations?.nextAt : undefined;
+    const due = Math.min(watch, invites ?? Infinity);
+    return Number.isFinite(due) ? { due, epoch: state.poll.epoch } : null;
+  }
+
+  async function schedule(scene, signal, restore = false) {
     const { statePath } = getPaths();
+    const errors = [];
     for (let attempt = 0; attempt < 2; attempt++) {
       signal.throwIfAborted();
-      if (!sameSchedule(loadState(statePath), plan)) return false;
+      const plan = nextWake(loadState(statePath), scene);
       try {
-        // The host enforces a full second of lead time *after* transport.
-        // Allow margin when restoring an overdue poll. Normal deadlines stay fixed.
-        const at = Math.max(plan.nextAt, now() + 5_000);
-        await ctx.wake.schedule(wakeKey, at, { poll: true, due: plan.nextAt, epoch: plan.epoch });
-        signal.throwIfAborted();
-        if (!loadState(statePath).watchEnabled) {
-          await ctx.wake.cancel(wakeKey);
-          return false;
+        if (plan) {
+          // The bridge requires a second of lead time. Keep future absolute
+          // deadlines (including the short follow-up after an acceptance).
+          const time = now();
+          const at = plan.due > time + 1_500 ? plan.due : time + 5_000;
+          await ctx.wake.conversation.schedule(wakeKey, at, plan);
+        } else if (!restore) {
+          await ctx.wake.conversation.cancel(wakeKey);
         }
-        if (errors.length || restore) {
-          await withStoreLock(statePath, signal, () => {
-            const state = loadState(statePath);
-            if (!sameSchedule(state, plan)) return;
-            if (restore) state.poll.restoreConfirmedAt = now();
-            if (errors.length) state.poll.lastScheduleError = { source: restore ? "upgrade" : "run", at: now(), errors, recovered: true };
-            saveState(statePath, state);
-          });
-        }
-        return true;
       } catch (err) {
         signal.throwIfAborted();
-        // Only retain the first line of bridge errors, without opaque IDs, URLs,
-        // paths or quoted payloads. The bridge receives no member information.
-        const summary = String(err?.message || "error").split("\n")[0]
-          .replace(/https?:\/\/\S+|\/[^ ]+|[\da-fA-F]{6,}|[A-Za-z0-9_-]{24,}/g, "*")
-          .slice(0, 160);
-        errors.push(summary);
-        if (/cancelled|canceled|aborted|stopped|取消|中止|已停止/i.test(summary)) break;
-        if (attempt) logger.warn("steam-poll scheduling failed");
+        errors.push(now());
+        if (/cancelled|canceled|aborted|stopped|取消|中止|已停止/i.test(err?.message)) break;
+        continue;
       }
+      signal.throwIfAborted();
+      const current = nextWake(loadState(statePath), scene);
+      if (current?.epoch !== plan?.epoch || current?.due !== plan?.due) continue;
+      if (restore || errors.length) {
+        await withStoreLock(statePath, signal, () => {
+          const state = loadState(statePath);
+          if (restore) state.poll.restoreConfirmedAt = now();
+          if (errors.length) state.poll.lastScheduleError = { at: now(), errors, recovered: true };
+          delete state.poll.scheduleFailed;
+          saveState(statePath, state);
+        });
+      }
+      return true;
     }
+    logger.warn("steam-poll scheduling failed");
     await withStoreLock(statePath, signal, () => {
       const state = loadState(statePath);
-      if (!sameSchedule(state, plan)) return;
       state.poll.scheduleFailed = true;
-      state.poll.lastScheduleError = { source: restore ? "upgrade" : "run", at: now(), errors, recovered: false };
+      state.poll.lastScheduleError = { at: now(), errors, recovered: false };
       saveState(statePath, state);
     });
     return false;
   }
 
-  async function setEnabled(enabled, parentSignal, restore = false) {
-    const signal = live(parentSignal);
-    const { statePath } = getPaths();
-    const { changed, plan, cancel } = await withStoreLock(statePath, signal, () => {
+  async function refresh(session, source, enabled) {
+    const { scene } = session;
+    const signal = live(session.signal);
+    const { statePath, dataPath } = getPaths();
+    const restore = source === "startup";
+    const result = await withStoreLock(statePath, signal, () => {
       const state = loadState(statePath);
-      if (restore && (!state.watchEnabled || state.poll.initializedRevision === revision)) return {};
-      const changed = enabled !== state.watchEnabled;
+      const invites = invitationsEnabled(state, scene);
+      const changed = source === "command" && enabled !== state.watchEnabled;
       const time = now();
       if (changed) {
         state.watchEnabled = enabled;
         state.updatedAt = new Date(time).toISOString();
-        state.poll = { epoch: randomUUID() };
+        state.poll = { epoch: enabled ? randomUUID() : state.poll.epoch };
         if (enabled) state.snapshots = {};
       }
-      if (!enabled) {
-        if (changed) saveState(statePath, state);
-        active?.abort(new Error("Steam watch turned off"));
-        return { changed, cancel: true };
-      }
       const poll = state.poll;
-      if (!restore && !changed && poll.initializedRevision === revision && !poll.scheduleFailed &&
-          Number.isFinite(poll.nextAt) && time < poll.nextAt + pollIntervalMs) {
-        return { changed: false };
+      const watching = state.watchEnabled && Object.keys(accountIndex(loadRecords(dataPath))).length > 0;
+      if (source === "bindings" && watching === Number.isFinite(poll.nextAt)) return;
+      if (restore && !state.watchEnabled && !invites) return;
+      if (!watching) {
+        delete poll.nextAt;
+        delete poll.failures;
+        active?.abort(new Error("Steam watch idle"));
+      } else {
+        if (!Number.isFinite(poll.nextAt)) {
+          const last = Date.parse(state.updatedAt);
+          poll.nextAt = restore && Number.isFinite(last)
+            ? Math.min(time, last) + pollIntervalMs : time + pollIntervalMs;
+          if (invites && state.invitations?.nextAt > time)
+            poll.nextAt = Math.min(poll.nextAt, state.invitations.nextAt);
+        }
+        if (poll.intervalMs !== pollIntervalMs) {
+          poll.nextAt = Math.min(poll.nextAt, time + pollIntervalMs);
+          poll.intervalMs = pollIntervalMs;
+        }
+      }
+      if (invites) {
+        state.invitationRevision = revision;
+        state.invitations ??= {};
+        if (!Number.isFinite(state.invitations.nextAt))
+          state.invitations.nextAt = Math.min(poll.nextAt ?? Infinity, time + INVITATION_INTERVAL);
       }
       poll.epoch ||= randomUUID();
-      if (!Number.isFinite(poll.nextAt)) {
-        const last = Date.parse(state.updatedAt);
-        poll.nextAt = Number.isFinite(last) ? Math.min(time, last) + pollIntervalMs : time;
-      }
-      // Retain an earlier deadline, but migrate long legacy intervals even
-      // when watch was already on. The epoch, snapshots and history survive.
-      if (poll.intervalMs !== pollIntervalMs) {
-        poll.nextAt = Math.min(poll.nextAt, time + pollIntervalMs);
-        poll.intervalMs = pollIntervalMs;
-      }
-      // Claim the upgrade before the bridge call. A second host or later reload
-      // must not re-arm the same revision after /stop, /reset or cancellation.
       poll.initializedRevision = revision;
-      if (restore) {
-        poll.restoreAttemptAt = time;
-        delete poll.restoreConfirmedAt;
-      }
+      if (restore) poll.restoreAttemptAt = time;
       delete poll.scheduleFailed;
       saveState(statePath, state);
-      return { changed, plan: poll };
+      // Leave the existing invitation timer alone when the watch goes
+      // idle. In particular, an off command must not undo a host /stop.
+      const keepInvites = !watching && invites && !restore && !enabled;
+      return { changed, skip: keepInvites || (restore && !watching && !invites) };
     });
-    signal.throwIfAborted();
-    if (cancel && !loadState(statePath).watchEnabled) await ctx.wake.cancel(wakeKey);
-    return { changed, scheduled: plan ? await schedule(plan, signal, restore) : true };
+    if (!result) return;
+    // An explicit enable repairs a stopped or missing timer even if the
+    // switch was already on. The key and saved deadline stay the same.
+    const scheduled = result.skip || await schedule(scene, signal, restore);
+    return { changed: result.changed, scheduled };
   }
 
-  async function claim(event, signal) {
+  async function claim(event, scene, signal) {
     const { statePath } = getPaths();
     return withStoreLock(statePath, signal, () => {
       const state = loadState(statePath);
-      if (!state.watchEnabled) return null;
-      const poll = state.poll;
+      const due = nextWake(state, scene);
+      if (!due) return;
       const at = now();
-      if (event.payload?.epoch && event.payload.epoch !== poll.epoch) return null;
-      if (at < poll.nextAt) {
-        poll.skipped = (poll.skipped || 0) + 1;
-        poll.lastSkippedAt = at;
-        saveState(statePath, state);
-        // Only an early dispatch of the *current* deadline might consume it.
-        return event.payload?.due === poll.nextAt ? { early: true, plan: poll } : null;
+      const poll = state.poll;
+      // A retained wake may predate the last unbind or an interrupted
+      // reschedule. Repair the timer without replaying that occurrence.
+      if (event.payload?.epoch && event.payload.epoch !== due.epoch) return { early: true };
+      if (at < due.due || (event.payload?.due != null && event.payload.due !== due.due))
+        return { early: true };
+
+      // Advance both deadlines atomically before any business call. Only a
+      // due broadcast can supersede an in-progress render or receipt.
+      const claimed = { at };
+      if (invitationsEnabled(state, scene) && state.invitations.nextAt <= at) {
+        state.invitations.nextAt = at + (state.invitations.empty ? IDLE_INVITATION_INTERVAL : INVITATION_INTERVAL);
+        claimed.invitation = state.invitations.nextAt;
       }
-      const entry = {
-        at, due: poll.nextAt ?? at, scheduledAt: Date.parse(event.scheduledAt) || null,
-        result: "running", total: 0, ok: 0, failed: 0, timeout: 0, rateLimited: 0,
-        events: 0, delivery: "none",
-      };
-      const history = Array.isArray(poll.history) ? poll.history.slice(-23) : [];
-      if (history.at(-1)?.result === "running") history.at(-1).result = "interrupted";
-      poll.history = [...history, entry];
-      poll.epoch ||= randomUUID();
-      poll.nextAt = at + pollIntervalMs;
+      if (state.watchEnabled && poll.nextAt <= at) {
+        const entry = {
+          at, due: poll.nextAt, scheduledAt: Date.parse(event.scheduledAt) || null,
+          result: "running", total: 0, ok: 0, failed: 0, timeout: 0, rateLimited: 0,
+          events: 0, delivery: "none",
+        };
+        const history = Array.isArray(poll.history) ? poll.history.slice(-23) : [];
+        if (history.at(-1)?.result === "running") history.at(-1).result = "interrupted";
+        poll.history = [...history, entry];
+        poll.nextAt = at + pollIntervalMs;
+        claimed.watch = { plan: poll, entry, snapshots: state.snapshots };
+      }
       delete poll.scheduleFailed;
       saveState(statePath, state);
-      return { plan: poll, entry, snapshots: state.snapshots };
+      return claimed;
     });
+  }
+
+  async function acceptInvitation(claimed, scene, signal) {
+    let accepted = false;
+    let failed = false;
+    try {
+      const result = await bounded(() => ctx.steam.call("Friends.AcceptNext"), withDeadline(signal, 5_000));
+      failed = !result || result.ok === false;
+      accepted = !failed && Boolean(result.accepted);
+    } catch {
+      signal.throwIfAborted();
+      failed = true;
+    }
+    const { statePath } = getPaths();
+    const moved = await withStoreLock(statePath, signal, () => {
+      const state = loadState(statePath);
+      const invites = state.invitations;
+      if (!invitationsEnabled(state, scene) || invites?.nextAt !== claimed.invitation) return;
+      const before = nextWake(state, scene).due;
+      const interval = retryInterval(invites, failed, INVITATION_INTERVAL);
+      const empty = !failed && !accepted;
+      const idle = empty && invites.empty;
+      invites.empty = empty;
+      invites.nextAt = claimed.at + (idle ? IDLE_INVITATION_INTERVAL : interval);
+      if (accepted) invites.nextAt = now() + DRAIN_INVITATION_INTERVAL;
+      // Rejoin the next broadcast tick after draining a queue. Two
+      // consecutive empty checks let the invitation lane skip a tick.
+      if (empty && !idle && state.watchEnabled && state.poll.nextAt > now())
+        invites.nextAt = Math.min(invites.nextAt, state.poll.nextAt);
+      saveState(statePath, state);
+      return before !== nextWake(state, scene).due;
+    });
+    if (moved) await schedule(scene, signal);
   }
 
   async function fetchProfiles(records, snapshots, entry, signal) {
@@ -186,7 +257,8 @@ function installPolling(ctx, opts) {
     // returns only requested IDs present in that roster. A missing map entry
     // means that this round supplied no valid observation, so transitions keep
     // their previous snapshot until a later valid roster read.
-    const profiles = await pollReader(ids, deadline);
+    const { profiles, unavailable } = await pollReader(ids, deadline);
+    entry.unavailable = unavailable;
     signal.throwIfAborted();
     entry.webapi = 0;
     entry.steamkit2 = 0;
@@ -286,7 +358,7 @@ function installPolling(ctx, opts) {
       }
     }
     signal.throwIfAborted();
-    await withStoreLock(statePath, signal, () => {
+    return withStoreLock(statePath, signal, () => {
       const state = loadState(statePath);
       if (!sameSchedule(state, plan)) return;
       const current = accountIndex(loadRecords(dataPath));
@@ -312,61 +384,56 @@ function installPolling(ctx, opts) {
       entry.endedAt = now();
       Object.assign(state.poll.history.at(-1), entry);
       state.updatedAt = new Date(entry.endedAt).toISOString();
+      const before = nextWake(state, session.scene).due;
+      state.poll.nextAt = entry.at + retryInterval(state.poll, entry.unavailable, pollIntervalMs);
       saveState(statePath, state);
+      return before !== nextWake(state, session.scene).due;
     });
   }
 
+  ctx.on("startup", async (_event, session) => {
+    await refresh(session, "startup");
+  });
+
   ctx.on("wake", async (event, session) => {
-    if (event?.key !== wakeKey || lifetime.signal.aborted) return;
-    if (active) {
-      // Duplicate dispatches while running must not consume a newer wake.
-      // A stalled render or receipt must not break the next 30-second chain.
-      const { poll, watchEnabled } = loadState(getPaths().statePath);
-      if (!watchEnabled || !Number.isFinite(poll.nextAt) || now() < poll.nextAt ||
-          (event.payload?.due && event.payload.due !== poll.nextAt) ||
-          (event.payload?.epoch && event.payload.epoch !== poll.epoch)) return;
-      active.abort(new Error("Steam poll superseded"));
+    if (event.scope !== "conversation" || event.key !== wakeKey || lifetime.signal.aborted) return;
+    const { scene } = session;
+    const signal = live(session.signal);
+    const claimed = await claim(event, scene, signal);
+    if (!claimed) return;
+    const scheduled = await schedule(scene, signal);
+    if (claimed.early) return;
+    const jobs = [];
+    if (claimed.invitation) jobs.push(acceptInvitation(claimed, scene, signal));
+    if (claimed.watch) {
+      claimed.watch.entry.scheduled = scheduled;
+      jobs.push(runWatch(claimed.watch, session, signal));
     }
+    // Both calls belong to this dispatch. Let one complete if its sibling fails.
+    const results = await Promise.allSettled(jobs);
+    for (const result of results) if (result.status === "rejected") throw result.reason;
+  });
+
+  async function runWatch(claimed, session, parent) {
+    active?.abort(new Error("Steam poll superseded"));
     const controller = new AbortController();
     active = controller;
-    const signal = AbortSignal.any([controller.signal, lifetime.signal, session.signal]);
+    const signal = AbortSignal.any([controller.signal, parent]);
     try {
-      const claimed = await claim(event, signal);
-      if (!claimed) return;
-      const scheduled = await schedule(claimed.plan, signal);
-      if (claimed.early) return;
-      claimed.entry.scheduled = scheduled;
-      signal.throwIfAborted();
-      await poll(claimed, session, signal);
+      if (await poll(claimed, session, signal)) await schedule(session.scene, signal);
     } catch (err) {
-      if (session.signal.aborted) throw session.signal.reason;
-      if (!signal.aborted) throw err;
+      parent.throwIfAborted();
+      if (!controller.signal.aborted) throw err;
     } finally {
       if (active === controller) active = null;
     }
-  });
+  }
 
-  // Wakes are persistent across ordinary host restarts. A revision upgrade
-  // cancels the previous version's wake. Reinstall once, with a live dispatch
-  // and its cancellation signal, never from a detached ready/timer callback.
-  ctx.middleware((session, next) => {
-    if (!checkedRevision && !lifetime.signal.aborted && !session.signal.aborted) {
-      checkedRevision = true;
-      try {
-        const state = loadState(getPaths().statePath);
-        if (state.watchEnabled && state.poll.initializedRevision !== revision) {
-          session.background(async (bg) => {
-            await setEnabled(true, bg.signal, true);
-          });
-        }
-      } catch {
-        logger.warn("steam-poll could not read saved deadline");
-      }
-    }
-    return next();
-  });
   ctx.on("dispose", () => lifetime.abort(new Error("Plugin disposed")));
-  return { setEnabled };
+  return {
+    setEnabled: (enabled, session) => refresh(session, "command", enabled),
+    bindingsChanged: session => refresh(session, "bindings"),
+  };
 }
 
 module.exports = { installPolling, isUsableProfile };

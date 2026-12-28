@@ -110,6 +110,7 @@ function loadState(statePath) {
   return {
     version: 1,
     watchEnabled: Boolean(parsed.watchEnabled),
+    invitations: parsed.invitations,
     invitationRevision: parsed.invitationRevision ??
       (parsed.poll?.initializedRevision === LEGACY_INVITATIONS ? LEGACY_INVITATIONS : undefined),
     updatedAt: typeof parsed.updatedAt === "string" ? parsed.updatedAt : null,
@@ -123,6 +124,7 @@ function saveState(statePath, state) {
     version: 1,
     watchEnabled: Boolean(state?.watchEnabled),
     invitationRevision: state?.invitationRevision,
+    invitations: state?.invitations,
     updatedAt: typeof state?.updatedAt === "string" ? state.updatedAt : new Date().toISOString(),
     poll: state?.poll || {},
     snapshots: state?.snapshots && typeof state.snapshots === "object" ? state.snapshots : {},
