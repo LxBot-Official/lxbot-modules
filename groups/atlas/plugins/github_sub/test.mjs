@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPluginContext, createTestContext } from '@lxbot/plugin-sdk';
 import plugin from './main.mjs';
+import { prepareApp } from './app.mjs';
 
 const sha = number => number.toString(16).padStart(40, 'a');
 const commit = n => ({ sha: sha(n), commit: { message: `change ${n}\nbody` } });
-const release = n => ({ id: n, tag_name: `v${n}`, published_at: new Date(n * 100000).toISOString() });
+const release = n => ({ id: n, draft: false, tag_name: `v${n}`, published_at: new Date(n * 100000).toISOString() });
 const ticket = number => ({ number, title: `request ${number}` });
 const name = 'Example/Widget';
 const key = name.toLowerCase();
@@ -23,10 +24,18 @@ function mock() {
     const [method, path] = route.split(' ');
     const type = path.split('/')[4] || 'meta';
     api.calls.push({ type, method, path, query, headers, signed, responseType });
-    const fail = api.error[type];
+    const fail = api.error[path] ?? api.error[type];
     if (fail) return Response.json({ message: fail === 409 ? 'Git Repository is empty.' : 'do not echo me' }, { status: fail });
-    if (type === 'meta') return Response.json({ full_name: path.toLowerCase().endsWith('/other') ? 'Example/Other' : name, private: api.private });
+    if (type === 'meta') return Response.json({
+      id: 71, owner: { id: 9 }, full_name: path.toLowerCase().endsWith('/other') ? 'Example/Other' : name,
+      private: api.private,
+    });
     const rows = api.items[type];
+    const releaseId = path.split('/')[5];
+    if (type === 'releases' && releaseId) {
+      const row = rows.find(item => String(item.id) === releaseId);
+      return row ? Response.json(row) : Response.json({}, { status: 404 });
+    }
     const offset = (query.page - 1) * query.per_page;
     const page = rows.slice(offset, offset + query.per_page);
     const etag = `W/"${signed ? 'head' : 'public'}-${type}-${page.map(o => o.sha || o.id || o.number).join('-')}"`;
@@ -50,10 +59,409 @@ async function setup(t, signed = false) {
   const h = await createTestContext();
   t.after(async () => { await h.dispose(); rmSync(dir, { force: true, recursive: true }); });
   await h.load({ name: 'public_fixture', apply(ctx) { ctx.set('github', api); } });
-  await h.load(plugin, { statePath });
+  await h.load(plugin, { statePath, appTargets: targets });
   return { dir, statePath, api, h, state: () => JSON.parse(readFileSync(statePath, 'utf8')),
     cmd: text => command(h, text), wake: (payload = {}) => h.wake('poll', payload, { plugin: 'github_sub' }) };
 }
+
+const targets = { [key]: { id: 71, ownerId: 9 } };
+const repository = { id: 71, full_name: key, private: false, default_branch: 'main' };
+const push = { installation: { id: 4 }, repository, ref: 'refs/heads/main', after: sha(2), deleted: false };
+const webhook = (h, body, endpoint = 'github') => h.http({
+  endpoint, id: 'delivery', body, receivedAt: new Date().toISOString(),
+}, { plugin: 'github_sub' });
+
+const bot = { id: 368910578, login: 'LxBot-Official', type: 'User' };
+const app = {
+  id: 20, slug: 'lxbot-subscriptions', owner: bot, events: ['release', 'push'],
+  permissions: { contents: 'read', metadata: 'read' },
+};
+const revision = 'b'.repeat(64);
+const callbacks = { items: [{
+  revision,
+  kind: 'plugin', name: 'github_sub', endpoint: 'github', scope: 'conversation', mode: 'async',
+  method: 'POST', verification: 'hmac', state: 'active', parentId: null, expiresAt: null, singleUse: false,
+  url: 'https://agent.lxns.net/callbacks/' + 'a'.repeat(48),
+}] };
+const appClient = {
+  status: async () => ({ ...bot, authenticated: true }),
+  async call(method, params) {
+    assert.equal(method, 'apps.get-by-slug');
+    assert.equal(params.app_slug, app.slug);
+    return Response.json(app);
+  },
+};
+
+test('only the linked bot can prepare the personal registration and verified installation', async () => {
+  const missing = { ...appClient, call: async () => new Response(null, { status: 404 }) };
+  const plan = await prepareApp(missing, callbacks, revision);
+  const url = new URL(plan.register);
+  assert.equal(plan.owner, bot.login);
+  assert.equal(url.origin + url.pathname, 'https://github.com/settings/apps/new');
+  assert.equal(url.searchParams.get('webhook_url'), callbacks.items[0].url);
+  assert.equal(url.searchParams.get('public'), 'true');
+  assert.equal(url.searchParams.get('contents'), 'read');
+  assert.equal(url.searchParams.get('webhook_active'), 'true');
+  assert.deepEqual(url.searchParams.getAll('events[]'), ['push', 'release']);
+  assert.doesNotMatch(url.href, /secret|token|write/);
+  assert.deepEqual(await prepareApp(appClient, callbacks, revision), {
+    owner: bot.login, appId: app.id, install: 'https://github.com/apps/lxbot-subscriptions/installations/new',
+  });
+  await assert.rejects(prepareApp({ ...missing, status: async () => ({ ...bot, authenticated: true, id: 31 }) }, callbacks, revision), /绑定/);
+  for (const override of [{ owner: { ...bot, id: 30 } }, { permissions: { contents: 'read', issues: 'write' } },
+    { events: ['release', 'issues'] }, { slug: 'different' }]) {
+    await assert.rejects(prepareApp({ ...appClient, call: async () => Response.json({ ...app, ...override }) }, callbacks, revision), /归属|权限/);
+  }
+  await assert.rejects(prepareApp({ ...appClient, call: async () => new Response(null, { status: 403 }) }, callbacks, revision), /403/);
+  for (const override of [{ revision: 'c'.repeat(64) }, { state: 'disabled' }, { singleUse: true }, { parentId: '1' }, { url: 'https://example.org' }])
+    await assert.rejects(prepareApp(missing, { items: [{ ...callbacks.items[0], ...override }] }, revision), /回调/);
+});
+
+const installation = {
+  id: 4, account: { id: 9 }, app_id: app.id, repository_selection: 'selected',
+  created_at: 1720000000, updated_at: 1720000000,
+};
+const row = { full_name: name, private: false, id: 71 };
+const created = { action: 'created', installation, repositories: [row] };
+function change(action, offset, fields = {}) {
+  const updated_at = new Date((installation.updated_at + offset) * 1000).toISOString();
+  return { action, installation: { ...installation, updated_at }, ...fields };
+}
+
+function connect(api) {
+  const original = api.call;
+  api.status = appClient.status;
+  api.call = (method, params) => {
+    if (method === 'apps.get-by-slug') return appClient.call(method, params);
+    return original ? original(method, params) : new Response(null, { status: 404 });
+  };
+}
+
+async function install(h, api) {
+  connect(api);
+  assert.deepEqual((await webhook(h, created)).messages, []);
+}
+
+test('App deliveries require a current, selected and verified public subscription', async t => {
+  const { cmd, h, api, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  await cmd('/gh add Example/Other');
+  const original = state();
+  api.calls.length = 0;
+  for (const body of [push, { ...push, installation: undefined },
+    { ...created, repositories: [{ ...row, full_name: 'Example/Other' }] },
+    { ...created, repositories: [{ ...row, id: 99 }] },
+    { ...created, repositories: [{ ...row, private: true }] },
+    { ...created, installation: { ...installation, account: { id: 100 } } },
+    { ...created, installation: { ...installation, repository_selection: 'all' } }]) {
+    assert.deepEqual((await webhook(h, body)).messages, []);
+  }
+  assert.equal(api.calls.length, 0);
+  assert.deepEqual(state(), original);
+  await cmd('/gh rm Example/Other');
+  await install(h, api);
+  assert.match(await cmd('/gh list'), /GitHub App 已安装/);
+  await cmd('/gh add Example/Widget');
+  assert.equal(state().installations[key].id, 4);
+  await cmd('/gh rm Example/Widget');
+  api.calls.length = 0;
+  assert.deepEqual((await webhook(h, push)).messages, []);
+  assert.equal(api.calls.length, 0);
+  await cmd('/gh add Example/Widget');
+  assert.match(await cmd('/gh list'), /GitHub App 已安装/);
+  api.items.commits.unshift(commit(2));
+  for (const body of [{ ...push, installation: undefined }, { ...push, installation: { id: 33 } },
+    { ...push, repository: { ...repository, id: 12 } }])
+    assert.deepEqual((await webhook(h, body)).messages, []);
+  await webhook(h, change('suspend', 2));
+  await webhook(h, change('unsuspend', 1));
+  assert.deepEqual((await webhook(h, push)).messages, []);
+  await webhook(h, change('unsuspend', 3));
+  assert.match((await webhook(h, push)).messages[0].text, /change 2/);
+  assert.deepEqual((await wake()).messages, []);
+  await webhook(h, change('removed', 4, { repositories_removed: [row] }));
+  await webhook(h, created);
+  assert.equal(state().installations[key].status, 'removed');
+  await webhook(h, change('added', 5, { repositories_added: [row], repository_selection: 'selected' }));
+  assert.equal(state().installations[key].status, 'active');
+  await webhook(h, change('deleted', 6));
+  await webhook(h, created);
+  assert.equal(state().installations[key].status, 'deleted');
+  api.items.commits.unshift(commit(3));
+  assert.deepEqual((await webhook(h, push)).messages, []);
+  assert.match((await wake()).messages[0].text, /change 3/);
+  await webhook(h, { ...created, installation: { ...installation, id: 6, created_at: 1720000100, updated_at: 1720000100 } });
+  await webhook(h, created);
+  await webhook(h, change('deleted', 6));
+  assert.equal(state().installations[key].id, 6);
+  assert.equal(state().installations[key].status, 'active');
+});
+
+test('a pending installation survives a failed lookup and retries without replaying the event', async t => {
+  const { cmd, h, api, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  connect(api);
+  api.error.meta = 503;
+  await assert.rejects(webhook(h, created), /503/);
+  assert.match(await cmd('/gh list'), /待核验/);
+  api.items.commits.unshift(commit(2));
+  assert.deepEqual((await webhook(h, push)).messages, []);
+  assert.match((await wake()).messages[0].text, /change 2/);
+  delete api.error.meta;
+  await cmd('/gh check');
+  assert.equal(state().installations[key].status, 'active');
+  api.items.commits.unshift(commit(3));
+  assert.match((await webhook(h, push)).messages[0].text, /change 3/);
+});
+
+test('suspension ordering and owner changes are independent of repository selection', async t => {
+  const { cmd, h, api, statePath } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  connect(api);
+  await webhook(h, change('unsuspend', 3));
+  await webhook(h, created);
+  await webhook(h, change('suspend', 2));
+  api.items.commits.unshift(commit(2));
+  assert.match((await webhook(h, push)).messages[0].text, /change 2/);
+  const other = await createTestContext();
+  t.after(() => other.dispose());
+  await other.load({ name: 'public_fixture', apply(ctx) { ctx.set('github', api); } });
+  await other.load(plugin, { statePath, appTargets: { [key]: { id: 71, ownerId: 11 } } });
+  assert.match(await command(other, '/gh list'), /仅定时检查/);
+  api.items.commits.unshift(commit(3));
+  assert.deepEqual((await webhook(other, push)).messages, []);
+});
+
+test('a pending release behind page one is checked only after installation verification', async t => {
+  const { cmd, api, h, state, wake } = await setup(t, true);
+  api.items.releases = Array.from({ length: 30 }, (_, i) => release(31 - i));
+  await cmd('/gh add Example/Widget release');
+  connect(api);
+  api.error.meta = 503;
+  await assert.rejects(webhook(h, created), /503/);
+  const event = { installation: { id: 4 }, repository, action: 'published', release: { id: 1, draft: false } };
+  api.items.releases.push({ ...release(1), published_at: release(32).published_at });
+  assert.deepEqual((await webhook(h, event)).messages, []);
+  assert.deepEqual((await wake()).messages, []);
+  assert.deepEqual(state().installations[key].releases, [1]);
+  delete api.error.meta;
+  assert.match((await wake()).messages[0].text, /tag\/v1\b/);
+  assert.equal(state().installations[key].releases, undefined);
+  assert.deepEqual((await wake()).messages, []);
+});
+
+test('an unverified installation can be recovered on a wake or revoked while pending', async t => {
+  const { cmd, h, api, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  connect(api);
+  api.status = async () => ({ authenticated: false });
+  await assert.rejects(webhook(h, created), /绑定/);
+  api.status = appClient.status;
+  await wake();
+  assert.equal(state().installations[key].status, 'active');
+  await webhook(h, change('removed', 1, { repositories_removed: [row] }));
+  api.status = async () => ({ authenticated: false });
+  await assert.rejects(webhook(h, change('added', 2, { repositories_added: [row] })), /绑定/);
+  await webhook(h, { installation: { id: 4 }, repository, action: 'published', release: { id: 2, draft: false } });
+  await webhook(h, change('deleted', 3));
+  assert.equal(state().installations[key].releases, undefined);
+  api.status = appClient.status;
+  await wake();
+  assert.equal(state().installations[key].status, 'deleted');
+});
+
+test('webhooks refresh only the subscribed feed and share public cursors with polling', async t => {
+  const { h, api, cmd, state, wake } = await setup(t, true);
+  await cmd('/gh add Example/Widget all');
+  await install(h, api);
+  const next = state().nextPollAt;
+  const scheduled = h.wakes.length;
+  for (const [type, data, row, label] of [
+    ['commits', push, commit(2), 'change 2'],
+    ['releases', { action: 'published', release: { draft: false, id: 2 } }, release(2), 'v2'],
+  ]) {
+    api.items[type].unshift(row);
+    api.calls.length = 0;
+    const body = { installation: { id: 4 }, repository, ...data, sender: { login: 'untrusted' } };
+    const { messages } = await webhook(h, body);
+    assert.equal(messages.length, 1);
+    assert.ok(messages[0].text.includes(label), messages[0].text);
+    assert.doesNotMatch(messages[0].text, /untrusted/);
+    assert.ok(api.calls.every(c => c.type === type));
+    assert.deepEqual(api.calls.filter(c => !c.signed).map(c => c.method), ['GET']);
+    assert.deepEqual((await webhook(h, body)).messages, []);
+  }
+  assert.equal(state().nextPollAt, next);
+  assert.equal(h.wakes.length, scheduled);
+  assert.deepEqual((await wake()).messages, []);
+});
+
+test('an early authenticated change cannot hide a delayed public update from polling', async t => {
+  const { cmd, api, h, wake } = await setup(t, true);
+  await cmd('/gh add Example/Widget commit');
+  await install(h, api);
+  const read = api.public.call;
+  api.items.commits.unshift(commit(2));
+  api.public.call = () => new Response(null, { status: 304 });
+  assert.deepEqual((await webhook(h, push)).messages, []);
+  api.public.call = read;
+  assert.match((await wake()).messages[0].text, /change 2/);
+  assert.deepEqual((await wake()).messages, []);
+});
+
+test('a published old draft beyond page one is read publicly once without masking other releases', async t => {
+  const { cmd, api, h, wake } = await setup(t, true);
+  api.items.releases = Array.from({ length: 30 }, (_, i) => release(31 - i));
+  await cmd('/gh add Example/Widget release');
+  await install(h, api);
+  const oldDraft = { ...release(1), published_at: release(33).published_at };
+  api.items.releases.push(oldDraft);
+  const body = { installation: { id: 4 }, repository, action: 'published', release: { id: 1, draft: false, tag_name: 'spoof' } };
+  const result = await webhook(h, body);
+  assert.match(result.messages[0].text, /releases\/tag\/v1\b/);
+  assert.doesNotMatch(result.messages[0].text, /spoof/);
+  assert.equal(api.calls.at(-1).signed, false);
+  assert.deepEqual((await webhook(h, body)).messages, []);
+  api.items.releases.unshift(release(32));
+  assert.match((await wake()).messages[0].text, /releases\/tag\/v32\b/);
+  assert.deepEqual((await webhook(h, body)).messages, []);
+  api.items.releases.pop();
+  api.items.releases.unshift(oldDraft);
+  assert.deepEqual((await wake()).messages, []);
+});
+
+test('publication hints require a numeric ID and a matching public, published release', async t => {
+  const { cmd, api, h, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget release');
+  await install(h, api);
+  const before = state().repos[key].cursors.release;
+  const event = { installation: { id: 4 }, repository, action: 'published', release: { id: 2, draft: false } };
+  api.calls.length = 0;
+  await webhook(h, { ...event, release: { id: '../other', draft: false } });
+  assert.deepEqual(api.calls, []);
+  api.items.releases.unshift({ ...release(2), draft: true });
+  await assert.rejects(webhook(h, event), /核实公开发布/);
+  assert.deepEqual(state().repos[key].cursors.release.ids, before.ids);
+  api.items.releases[0].draft = false;
+  assert.match((await wake()).messages[0].text, /tag\/v2/);
+  assert.deepEqual((await webhook(h, event)).messages, []);
+});
+
+test('a release initially missing from the public API can be recovered behind page one', async t => {
+  const { cmd, api, h, wake, state } = await setup(t, true);
+  api.items.releases = Array.from({ length: 30 }, (_, i) => release(31 - i));
+  await cmd('/gh add Example/Widget release');
+  await install(h, api);
+  const body = { installation: { id: 4 }, repository, action: 'published', release: { id: 1, draft: false } };
+  await assert.rejects(webhook(h, body), /未找到公开/);
+  api.error['/repos/Example/Widget/releases/1'] = 503;
+  assert.deepEqual((await wake()).messages, []);
+  assert.deepEqual(state().repos[key].cursors.release.retry, [1]);
+  assert.match(await cmd('/gh list'), /补发.*503/);
+  delete api.error['/repos/Example/Widget/releases/1'];
+  api.items.releases.push({ ...release(1), published_at: release(32).published_at });
+  assert.match((await wake()).messages[0].text, /tag\/v1\b/);
+  assert.deepEqual((await webhook(h, body)).messages, []);
+});
+
+test('seeing a delayed release below a newer watermark does not drop its pending notification', async t => {
+  const { cmd, api, h, wake } = await setup(t);
+  await cmd('/gh add Example/Widget release');
+  await install(h, api);
+  api.items.releases.unshift(release(3));
+  assert.match((await wake()).messages[0].text, /tag\/v3/);
+  const body = { installation: { id: 4 }, repository, action: 'published', release: { id: 2, draft: false } };
+  await assert.rejects(webhook(h, body), /未找到公开/);
+  api.items.releases.splice(1, 0, release(2));
+  assert.match((await wake()).messages[0].text, /tag\/v2/);
+  assert.deepEqual((await wake()).messages, []);
+});
+
+test('a delayed release survives a newer poll and explicit delivery failure on a feed 304', async t => {
+  const { cmd, api, h, state, statePath, wake } = await setup(t, true);
+  api.items.releases = Array.from({ length: 30 }, (_, i) => release(31 - i));
+  await cmd('/gh add Example/Widget release');
+  await install(h, api);
+  const old = state();
+  delete old.repos[key].cursors.release.since;
+  writeFileSync(statePath, JSON.stringify(old));
+  api.items.releases.push({ ...release(1), published_at: release(32).published_at });
+  api.items.releases.unshift(release(33));
+  assert.match((await wake()).messages[0].text, /tag\/v33/);
+  const body = { installation: { id: 4 }, repository, action: 'published', release: { id: 1, draft: false } };
+  const runtime = await createPluginContext({ bridge: {
+    async send() { return { status: 'failed' }; },
+  } });
+  t.after(() => runtime.dispose());
+  await runtime.loadPlugin({ name: 'fixture', revision: 'test', scope: 'test' }, { apply(ctx) { ctx.set('github', api); } });
+  await runtime.loadPlugin({ name: 'github_sub', revision: 'test', scope: 'test' }, plugin, { statePath, appTargets: targets });
+  await assert.rejects(runtime.dispatchEvent('http', {
+    runId: 'late', plugin: 'github_sub', event: { endpoint: 'github', body }, sessionData: {},
+    signal: new AbortController().signal,
+  }), /动态发送失败/);
+  assert.match((await wake()).messages[0].text, /tag\/v1\b/);
+  assert.deepEqual((await wake()).messages, []);
+  assert.deepEqual((await webhook(h, body)).messages, []);
+});
+
+test('a withdrawn release waiting for redelivery does not block the next public feed', async t => {
+  const { cmd, api, state, statePath } = await setup(t);
+  await cmd('/gh add Example/Widget release');
+  const previous = state();
+  previous.repos[key].cursors.release.retry = [2];
+  writeFileSync(statePath, JSON.stringify(previous));
+  api.items.releases.unshift(release(3));
+  const result = await cmd('/gh check');
+  assert.match(result, /tag\/v3/);
+  assert.match(result, /补发时未能核实/);
+  assert.equal(await cmd('/gh check'), '暂无新动态');
+});
+
+test('unrelated, malformed and private deliveries never cause reads or chat replies', async t => {
+  const { cmd, api, h, state } = await setup(t);
+  await cmd('/gh add Example/Widget commit');
+  await install(h, api);
+  const before = state();
+  api.calls.length = 0;
+  for (const body of [
+    null, {}, { repository, zen: 'ping' }, { ...push, deleted: true },
+    { ...push, ref: 'refs/heads/other' }, { ...push, repository: { ...repository, private: true } },
+    { ...push, repository: { ...repository, full_name: 'Example/Other' } },
+    { ...push, repository: { ...repository, full_name: '__proto__' } },
+    { repository, action: 'opened', issue: { number: 4 } },
+  ]) assert.deepEqual((await webhook(h, body)).messages, []);
+  assert.deepEqual((await webhook(h, push, 'other')).messages, []);
+  assert.deepEqual(api.calls, []);
+  assert.deepEqual(state(), before);
+});
+
+test('failed webhook checks surface in run status and recover on the next poll', async t => {
+  const { cmd, api, h, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget commit');
+  await install(h, api);
+  api.items.commits.unshift(commit(2));
+  api.error.commits = 503;
+  await assert.rejects(webhook(h, push), /503/);
+  assert.equal(state().repos[key].cursors.commit.ids[0], sha(1));
+  delete api.error.commits;
+  assert.match((await wake()).messages[0].text, /change 2/);
+  assert.deepEqual((await webhook(h, push)).messages, []);
+});
+
+test('a successful webhook clears only errors for the recovered feed', async t => {
+  const { cmd, api, h } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  await install(h, api);
+  api.error.commits = 503;
+  api.error.releases = 502;
+  await cmd('/gh check');
+  assert.match(await cmd('/gh list'), /503/);
+  delete api.error.commits;
+  await webhook(h, push);
+  const listed = await cmd('/gh list');
+  assert.match(listed, /502/);
+  assert.doesNotMatch(listed, /503/);
+});
 
 test('commands and public URL baseline, atomic state, no historical deliveries, public 304', async t => {
   const { dir, h, state, api, cmd, wake } = await setup(t);
@@ -204,6 +612,21 @@ test('pagination counts more than one page without forwarding the first-page ETa
   assert.equal(api.calls.at(-1).headers['If-None-Match'], undefined);
 });
 
+test('explicit check restores a cancelled host wake even on the same revision', async t => {
+  const { cmd, statePath, state, api } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  const due = state().nextPollAt;
+  const h = await createTestContext();
+  t.after(() => h.dispose());
+  await h.load({ name: 'public_fixture', apply(ctx) { ctx.set('github', api); } });
+  await h.load(plugin, { statePath });
+  assert.equal(h.wakes.length, 0);
+  assert.equal(await command(h, '/gh check'), '暂无新动态');
+  assert.equal(h.wakes.length, 1);
+  assert.equal(Date.parse(h.wakes[0].at), due);
+  assert.equal(h.wakes[0].payload.due, due);
+});
+
 test('restart restores a stored subscription with no scheduled revision', async t => {
   const { cmd, statePath, state } = await setup(t);
   await cmd('/gh add Example/Widget');
@@ -267,7 +690,7 @@ test('a failed delivery never advances the unsent cursor or validator', async t 
   t.after(() => runtime.dispose());
   await runtime.loadPlugin({ name: 'fixture', revision: 'test', scope: 'test' }, { apply(ctx) { ctx.set('github', api); } });
   await runtime.loadPlugin({ name: 'github_sub', revision: 'test', scope: 'test' }, plugin, { statePath });
-  const run = () => runtime.dispatchWake({ runId: 'fake', plugin: 'github_sub', event: { key: 'poll' }, sessionData: {} });
+  const run = () => runtime.dispatchEvent('wake', { runId: 'fake', plugin: 'github_sub', event: { key: 'poll' }, sessionData: {} });
   api.items.commits.unshift(commit(2));
   await run();
   assert.deepEqual(state().repos[key].cursors, before.cursors);
@@ -276,6 +699,58 @@ test('a failed delivery never advances the unsent cursor or validator', async t 
   await run();
   assert.equal(sent.length, 2);
   assert.equal(state().repos[key].cursors.commit.ids[0], sha(2));
+});
+
+test('unknown delivery stays visible and never replays the batch', async t => {
+  const { h, cmd, api, statePath, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget commit');
+  await install(h, api);
+  api.items.commits.unshift(commit(2));
+  const runtime = await createPluginContext({ bridge: {
+    async send() { return { status: 'unknown' }; },
+  } });
+  t.after(() => runtime.dispose());
+  await runtime.loadPlugin({ name: 'fixture', revision: 'test', scope: 'test' }, { apply(ctx) { ctx.set('github', api); } });
+  await runtime.loadPlugin({ name: 'github_sub', revision: 'test', scope: 'test' }, plugin, { statePath, appTargets: targets });
+  await assert.rejects(runtime.dispatchEvent('http', {
+    runId: 'delivery', plugin: 'github_sub', event: { endpoint: 'github', body: push }, sessionData: {},
+    signal: new AbortController().signal,
+  }), /送达情况未知/);
+  assert.deepEqual((await wake()).messages, []);
+  assert.match(await cmd('/gh list'), /送达情况未知/);
+  api.items.commits.unshift(commit(3));
+  assert.match((await wake()).messages[0].text, /change 3/);
+  assert.equal(state().repos[key].pending, undefined);
+});
+
+test('a restart after sending but before final save cannot duplicate a webhook in a poll', async t => {
+  const { h, cmd, api, statePath, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget commit');
+  await install(h, api);
+  api.items.commits.unshift(commit(2));
+  let checkpoint;
+  const runtime = await createPluginContext({ bridge: {
+    async send() {
+      checkpoint = readFileSync(statePath);
+      return { status: 'delivered' };
+    },
+  } });
+  t.after(() => runtime.dispose());
+  await runtime.loadPlugin({ name: 'fixture', revision: 'test', scope: 'test' }, { apply(ctx) { ctx.set('github', api); } });
+  await runtime.loadPlugin({ name: 'github_sub', revision: 'test', scope: 'test' }, plugin, { statePath, appTargets: targets });
+  await runtime.dispatchEvent('http', {
+    runId: 'delivery', plugin: 'github_sub', event: { endpoint: 'github', body: push }, sessionData: {},
+    signal: new AbortController().signal,
+  });
+  assert.equal(state().repos[key].pending, undefined);
+  writeFileSync(statePath, checkpoint);
+  assert.match(await cmd('/gh list'), /送达情况未知/);
+  assert.deepEqual((await wake()).messages, []);
+  api.items.commits.unshift(commit(3));
+  const [next] = (await wake()).messages;
+  assert.match(next.text, /change 3/);
+  assert.doesNotMatch(next.text, /change 2/);
+  assert.equal(state().repos[key].pending, undefined);
 });
 
 test('public fetch remains available without github injection', async t => {
