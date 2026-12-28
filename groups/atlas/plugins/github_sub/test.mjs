@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createPluginContext, createTestContext } from '@lxbot/plugin-sdk';
 import plugin from './main.mjs';
-import { prepareApp, validateEndpoint } from './app.mjs';
+import { installationLinks, prepareApp, validateEndpoint } from './app.mjs';
 
 const sha = number => number.toString(16).padStart(40, 'a');
 const commit = n => ({ sha: sha(n), commit: { message: `change ${n}\nbody` } });
@@ -107,8 +107,9 @@ test('public listeners require the host-managed GitHub signature contract', () =
 test('only the linked bot may prepare the pinned App installation', async () => {
   const missing = { ...appClient, call: async () => new Response(null, { status: 404 }) };
   await assert.rejects(prepareApp(missing, callbacks, revision), /404/);
-  assert.deepEqual(await prepareApp(appClient, callbacks, revision), {
-    owner: bot.login, appId: app.id, install: 'https://github.com/apps/lxbot-agent/installations/new',
+  const state = { repos: { [key]: { name, events: ['release'] } } };
+  assert.deepEqual(await prepareApp(appClient, callbacks, revision, state, targets), {
+    owner: bot.login, appId: app.id, installations: [{ repositories: [name], url: installUrl }],
   });
   await assert.rejects(prepareApp({ ...missing, status: async () => ({ ...bot, authenticated: true, id: 31 }) }, callbacks, revision), /绑定/);
   for (const override of [{ id: 42 }, { owner: { ...bot, id: 30 } }, { permissions: { contents: 'read', issues: 'write' } },
@@ -118,6 +119,57 @@ test('only the linked bot may prepare the pinned App installation', async () => 
   await assert.rejects(prepareApp({ ...appClient, call: async () => new Response(null, { status: 403 }) }, callbacks, revision), /403/);
   for (const override of [{ revision: 'c'.repeat(64) }, { state: 'disabled' }, { singleUse: true }, { parentId: '1' }, { url: 'https://example.org' }])
     await assert.rejects(prepareApp(missing, { items: [{ ...callbacks.items[0], ...override }] }, revision), /回调/);
+});
+
+const installUrl = 'https://github.com/apps/lxbot-agent/installations/new/permissions?suggested_target_id=9&repository_ids%5B%5D=71';
+
+test('installation links group eligible subscriptions by owner and never select all repositories', () => {
+  const repos = {};
+  const allowed = {};
+  for (let id = 1; id <= 101; id++) {
+    const name = 'one/repo' + id;
+    repos[name] = { name, events: ['commit'] };
+    allowed[name] = { id, ownerId: 11 };
+  }
+  allowed['two/project'] = { id: 110, ownerId: 12 };
+  repos['two/project'] = { name: 'Two/Project', events: ['release'] };
+  repos['extra/repo'] = { name: 'Extra/Repo', events: ['commit'] };
+  allowed['two/deleted'] = { id: 111, ownerId: 12 };
+  const plans = installationLinks(allowed, { repos });
+  assert.deepEqual(plans.map(p => p.repositories.length), [100, 1, 1]);
+  const urls = plans.map(p => new URL(p.url));
+  assert.deepEqual(urls.map(u => u.searchParams.get('suggested_target_id')), ['11', '11', '12']);
+  assert.deepEqual(urls.flatMap(u => u.searchParams.getAll('repository_ids[]')),
+    [...Array.from({ length: 101 }, (_, i) => String(i + 1)), '110']);
+  assert.deepEqual(installationLinks(allowed, { repos }, 'two/project'), [plans[2]]);
+  assert.deepEqual(installationLinks(allowed, { repos: {} }), []);
+  assert.deepEqual(installationLinks(allowed, { repos }, 'extra/repo'), []);
+  repos['two/project'].id = 110;
+  repos['two/project'].ownerId = 31;
+  assert.deepEqual(installationLinks(allowed, { repos }, 'two/project'), []);
+});
+
+test('subscription commands offer scoped links only until an installation is received', async t => {
+  const { h, api, cmd } = await setup(t);
+  async function urls(text) {
+    const { messages } = await h.command(text);
+    return messages.flatMap(m => m.elements.filter(e => e.type === 'link').map(e => e.attrs.url));
+  }
+  assert.deepEqual(await urls('/gh list'), []);
+  assert.deepEqual(await urls('/gh add Example/Widget issue'), []);
+  assert.deepEqual(await urls('/gh add Example/Widget'), [installUrl]);
+  assert.deepEqual(await urls('/订阅 列表'), [installUrl]);
+  assert.deepEqual(await urls('/订阅 授权 https://github.com/Example/Widget.git'), [installUrl]);
+  await cmd('/gh add Example/Other');
+  assert.deepEqual(await urls('/gh install Example/Other'), []);
+  assert.deepEqual(await urls('/gh install'), [installUrl]);
+  await install(h, api);
+  assert.deepEqual(await urls('/gh install'), []);
+  assert.deepEqual(await urls('/gh list'), []);
+  await webhook(h, change('removed', 4, { repositories_removed: [row] }));
+  assert.deepEqual(await urls('/gh install'), [installUrl]);
+  await cmd('/gh rm Example/Widget');
+  assert.deepEqual(await urls('/gh install'), []);
 });
 
 const installation = {

@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { appTargets, installationFor, updateInstallation, verifyInstallation } from './app.mjs';
+import { h } from '@lxbot/plugin-sdk';
+import { appTargets, installationFor, installationLinks, updateInstallation, verifyInstallation } from './app.mjs';
 import { hint, Notice, parseEvents, parseRepo, publicReader, render, scan, subscribe, webhookEvent } from './github.mjs';
 
 const HELP = [
@@ -9,6 +10,7 @@ const HELP = [
   '默认 release,commit，可选 pr、issue，用逗号分隔或填 all。重复添加可调整事件。',
   '/订阅 取消 owner/repo',
   '/订阅 列表',
+  '/订阅 授权 [owner/repo] · 核对 GitHub App 访问范围',
   '/订阅 检查 [owner/repo]',
   '/订阅 间隔 5–120（分钟）',
   '/订阅 帮助 · 也可用 /gh 或 /ghsub',
@@ -39,12 +41,30 @@ function save(path, state) {
 const localTime = stamp => stamp ? new Date(Date.parse(stamp) + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '尚未检查';
 const hasRepos = state => Object.keys(state.repos).length > 0;
 
-function listing(state, targets) {
+function withInstallLink(text, plans) {
+  if (!plans.length) return text;
+  if (plans.length > 5) return text + '\n按仓库授权请使用 /gh install owner/repo';
+  if (plans.length > 1) {
+    const names = plans.map((plan, i) => `${i + 1}. ${plan.repositories.join('、')}`);
+    return [
+      [text, ...names, '按组核对，仅申请读取代码和元数据。'].join('\n'),
+      ...plans.map((plan, i) => h.link(`核对第 ${i + 1} 组`, plan.url, { newRow: true })),
+    ];
+  }
+  const [plan] = plans;
+  return [
+    text + '\n已预选 ' + plan.repositories.join('、') + '，仅申请读取代码和元数据。',
+    h.link('核对仓库授权', plan.url),
+  ];
+}
+
+function listing(state, targets, requested) {
   const lines = [`GitHub 订阅 · 每 ${state.intervalMinutes} 分钟检查`];
   if (!hasRepos(state)) lines.push('暂无订阅。发送 /订阅 帮助 查看用法。');
   else {
     lines.push('最近检查时间（北京时间）');
     for (const [key, repo] of Object.entries(state.repos)) {
+      if (requested && key !== requested) continue;
       const status = [localTime(repo.lastCheckedAt)];
       if (Object.hasOwn(targets, key)) {
         const binding = installationFor(targets, state, key);
@@ -58,7 +78,7 @@ function listing(state, targets) {
       lines.push(`${repo.name} · ${repo.events.join(', ')}\n${status.join(' · ')}`);
     }
   }
-  return lines.join('\n');
+  return withInstallLink(lines.join('\n'), installationLinks(targets, state, requested));
 }
 
 function apply(ctx, config = {}) {
@@ -207,12 +227,13 @@ function apply(ctx, config = {}) {
         switch (action.toLowerCase()) {
           case '帮助': case 'help': return HELP;
           case '添加': case 'add': {
-            const reply = await subscribe(read, state, parseRepo(value), parseEvents(rest.join(' ') || undefined), deadline);
+            const { key, reply } = await subscribe(read, state, parseRepo(value), parseEvents(rest.join(' ') || undefined), deadline);
             session.signal.throwIfAborted();
             if (stopped) return;
             save(path, state);
             await schedule(state);
-            return `${reply}\n每 ${state.intervalMinutes} 分钟检查一次。`;
+            return withInstallLink(`${reply}\n每 ${state.intervalMinutes} 分钟检查一次。`,
+              installationLinks(targets, state, key));
           }
           case '取消': case '删除': case 'rm': case 'remove': {
             if (rest.length) return HELP;
@@ -239,6 +260,15 @@ function apply(ctx, config = {}) {
             save(path, state);
             await schedule(state, true);
             return `检查间隔已设为 ${state.intervalMinutes} 分钟。`;
+          }
+          case '授权': case 'install': {
+            if (rest.length) return HELP;
+            await restore(state);
+            const key = value && parseRepo(value).toLowerCase();
+            if (key && !state.repos[key]) return '暂无此订阅。';
+            const plans = installationLinks(targets, state, key);
+            if (!plans.length) return listing(state, targets, key);
+            return withInstallLink('GitHub App · LxBot Agent', plans);
           }
           case '检查': case 'check':
             if (rest.length) return HELP;
