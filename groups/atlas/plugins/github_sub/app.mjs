@@ -3,7 +3,8 @@ import { Notice, parseRepo } from './github.mjs';
 import manifest from './plugin.json' with { type: 'json' };
 
 const owner = { login: 'LxBot-Official', id: 368910578 };
-const slug = 'lxbot-subscriptions';
+const appName = 'LxBot Agent';
+const slug = appName.toLowerCase().replaceAll(' ', '-');
 const events = ['push', 'release'];
 const homepage = 'https://github.com/' + owner.login;
 
@@ -46,8 +47,8 @@ export async function prepareApp(github, callbacks, revision) {
 
   const url = new URL('https://github.com/settings/apps/new');
   url.search = new URLSearchParams({
-    name: 'LxBot Subscriptions', url: homepage, public: 'true',
-    description: 'LxBot 公开仓库提交与发布通知',
+    name: appName, url: homepage, public: 'true',
+    description: '连接 GitHub 与 LxBot。目前支持在群聊中接收公开仓库的默认分支提交和版本发布通知。',
     webhook_active: 'true', webhook_url: matches[0].url,
     contents: 'read', request_oauth_on_install: 'false',
   });

@@ -73,7 +73,7 @@ const webhook = (h, body, endpoint = 'github') => h.http({
 
 const bot = { id: 368910578, login: 'LxBot-Official', type: 'User' };
 const app = {
-  id: 20, slug: 'lxbot-subscriptions', owner: bot, events: ['release', 'push'],
+  id: 20, slug: 'lxbot-agent', owner: bot, events: ['release', 'push'],
   permissions: { contents: 'read', metadata: 'read' },
 };
 const revision = 'b'.repeat(64);
@@ -98,6 +98,7 @@ test('only the linked bot can prepare the personal registration and verified ins
   const url = new URL(plan.register);
   assert.equal(plan.owner, bot.login);
   assert.equal(url.origin + url.pathname, 'https://github.com/settings/apps/new');
+  assert.equal(url.searchParams.get('name'), 'LxBot Agent');
   assert.equal(url.searchParams.get('webhook_url'), callbacks.items[0].url);
   assert.equal(url.searchParams.get('public'), 'true');
   assert.equal(url.searchParams.get('contents'), 'read');
@@ -105,7 +106,7 @@ test('only the linked bot can prepare the personal registration and verified ins
   assert.deepEqual(url.searchParams.getAll('events[]'), ['push', 'release']);
   assert.doesNotMatch(url.href, /secret|token|write/);
   assert.deepEqual(await prepareApp(appClient, callbacks, revision), {
-    owner: bot.login, appId: app.id, install: 'https://github.com/apps/lxbot-subscriptions/installations/new',
+    owner: bot.login, appId: app.id, install: 'https://github.com/apps/lxbot-agent/installations/new',
   });
   await assert.rejects(prepareApp({ ...missing, status: async () => ({ ...bot, authenticated: true, id: 31 }) }, callbacks, revision), /绑定/);
   for (const override of [{ owner: { ...bot, id: 30 } }, { permissions: { contents: 'read', issues: 'write' } },
@@ -118,7 +119,7 @@ test('only the linked bot can prepare the personal registration and verified ins
 });
 
 const installation = {
-  id: 4, account: { id: 9 }, app_id: app.id, repository_selection: 'selected',
+  id: 4, account: { id: 9 }, app_id: app.id, app_slug: app.slug, repository_selection: 'selected',
   created_at: 1720000000, updated_at: 1720000000,
 };
 const row = { full_name: name, private: false, id: 71 };
@@ -153,6 +154,7 @@ test('App deliveries require a current, selected and verified public subscriptio
     { ...created, repositories: [{ ...row, id: 99 }] },
     { ...created, repositories: [{ ...row, private: true }] },
     { ...created, installation: { ...installation, account: { id: 100 } } },
+    { ...created, installation: { ...installation, app_slug: 'another-app' } },
     { ...created, installation: { ...installation, repository_selection: 'all' } }]) {
     assert.deepEqual((await webhook(h, body)).messages, []);
   }

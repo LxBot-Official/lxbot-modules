@@ -15,13 +15,13 @@
 
 ## 由机器人账号持有的 GitHub App
 
-App 由 `LxBot-Official` 个人账号持有。跨账号安装需要选择 Any account，其他账号也能安装并向公网入口投递。插件只为部署清单中仍在订阅的公开仓库处理默认分支提交和发布通知，消息正文取自公开 API。轮询与回调共用游标，定时检查还负责 PR、Issue 和漏投补查。平台单次请求上限为 32 KiB。
+`LxBot Agent`（`lxbot-agent`）是 `LxBot-Official` 持有的 GitHub App。跨账号安装需要选择 Any account，其他账号也能安装并向公网入口投递。插件只为部署清单中仍在订阅的公开仓库处理默认分支提交和发布通知，消息正文取自公开 API。轮询与回调共用游标，定时检查还负责 PR、Issue 和漏投补查。平台单次请求上限为 32 KiB。
 
 1. Agent 用 `/gh list` 核对目标，并从公开仓库元数据取得仓库和所有者 ID。部署草稿的 `plugin.json` 用小写仓库名声明范围，格式为 `"appTargets":{"example/widget":{"id":71,"ownerId":9}}`。新增普通订阅只启用定时检查。
 2. 用 `secure_input` 请 Owner 在 QQ 私聊收录专用 Webhook 密钥。将收录编号写入部署草稿的 `http.github`，格式为 `{"mode":"async","method":"POST","signature":{"header":"x-hub-signature-256","prefix":"sha256=","secretId":"收录编号"}}`。公开仓库保留基础清单，发布记录用 `separate` 标注 `plugin.json`。
 3. 在目标会话测试并发布，主线用 `send_confirmation` 请 Owner 确认公网授权。生效后执行 `/gh check` 核对新版的 `poll` 预约。升级或回滚后也需检查预约。
 4. Agent 从 `plugins list` 取得生效的 revision，在会话沙箱执行 `node /agent/current/conversation/.plugin-releases/<revision>/app.mjs`，标准输入传入 `plugins(action: "callbacks", scope: "conversation", target: "plugin", name: "github_sub")` 返回的 JSON。入口核对当前版本的长期签名回调和机器人账号。
-5. 返回 `register` 时，先检查机器人 Developer settings 中的同名私有 App。预填链接含部署地址，仅供 Owner 在独立登录的 `LxBot-Official` 网页会话中使用。提交前核对登录名、LxBot Subscriptions、Any account、只读 Contents、Push 和 Release，启用 SSL 验证。Webhook secret 填私聊收录的同一个值。接收通知无需生成 App 私钥或用户令牌。
+5. 在 `LxBot-Official` 的 Developer settings 中核对 `LxBot Agent`。若已提前注册，在现有 App 中启用 Webhook，填入第 3 步生效的回调地址。首次注册可用 `register` 预填链接，链接含部署地址，仅供 Owner 在机器人账号的网页会话中使用。核对 Any account、只读 Contents 和 Metadata、Push 和 Release，启用 SSL 验证。Webhook secret 填私聊收录的同一个值。接收通知无需生成 App 私钥或用户令牌。
 6. 再次执行第 4 步，校验 App 所有者、权限和事件。核对首次投递的验签结果后，将 `install` 链接交给组织有安装权限的人，用 Only select repositories 选择目标仓库。
 
 `/gh list` 根据签名安装事件显示状态。待核验的安装会在下次轮询或 `/gh check` 时继续核验。未收到安装事件时，在 GitHub 检查投递结果、签名和仓库选择。若平台已接收同一正文，重投会被去重。暂停、移除或卸载后仍按订阅间隔检查公开动态。
