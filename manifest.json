@@ -71,18 +71,22 @@
       }
     },
     "groups/atlas/plugins/github_sub": {
-      "version": "907346282caa28af8197115a853056832a6a66eeddd852cc968b9b53e6cde4bf",
+      "version": "ca51096ae79f60a8ac0e8be66eb74d07137b55eb1f3dcec3e5f63b96619f46e5",
       "release": {
         "source": "standalone",
-        "revision": "3c4fd5effa217c3b7d24c4d43f1cb48a2a53d4076cabe83e8b019af415e80180",
-        "version": "907346282caa28af8197115a853056832a6a66eeddd852cc968b9b53e6cde4bf"
+        "revision": "ca4f5df547c363389fe5516cf4dad9e62338d2a6c6302216992c6062bccbc47f",
+        "version": "ca51096ae79f60a8ac0e8be66eb74d07137b55eb1f3dcec3e5f63b96619f46e5",
+        "separate": [
+          "plugin.json"
+        ]
       },
       "files": {
-        "README.md": "53a15cd33b46bbba8f9c4b0d2e061a610aa23c85",
-        "github.mjs": "4584dae2995ff177db5fc172703d0c1ce51a6943",
-        "main.mjs": "64ccdcda12d751ad6610edfdb8744e3aaaec6648",
+        "README.md": "413f029275780e7cbc42cbe7da9427979107eb1b",
+        "app.mjs": "620343ee1a0fe25f48761521c937e16bdf136133",
+        "github.mjs": "58090b784f312be39ce75b967a72d4e4eda9ea9b",
+        "main.mjs": "ea12b62dac7bcda99de90cbe6d33852472da4fe9",
         "plugin.json": "2fd7f763cb3af4184ac042591f7edc58e2af6ea1",
-        "test.mjs": "0cd5fa626cfe8e211712a0582b001ef10f68932d"
+        "test.mjs": "bbf29ca77c0a19b2565a979a3ba65315eabea739"
       }
     },
     "groups/atlas/plugins/image_tools": {
@@ -350,17 +354,17 @@
     },
     "plugins/arxiv_card": {
       "version": "4d5c1a83ceab4832f0f899aa9a29e43b83680c125ddf645b2476b83c8ec4578c",
+      "release": {
+        "source": "home",
+        "revision": "8cf4c01721e911f7197d515a880d81e24240b1d1565ba74c78c2485bfad45bd4",
+        "version": "4d5c1a83ceab4832f0f899aa9a29e43b83680c125ddf645b2476b83c8ec4578c"
+      },
       "files": {
         "main.cjs": "1615ea539f8f9e9629e112375e5ac37f2c53a086",
         "parse.py": "d9ef767b405f089c9d830bfb91b4fecea6f53b28",
         "plugin.json": "df8ba3b4b8b2522f2aa2f52fd76636df3e890d4a",
         "render.cjs": "2ca33d54f3ffb62c5f9944a44ba16457c4be922a",
         "test.cjs": "d198e5581c1d6b8df54c704914b5a2cc997f648e"
-      },
-      "release": {
-        "source": "home",
-        "revision": "8cf4c01721e911f7197d515a880d81e24240b1d1565ba74c78c2485bfad45bd4",
-        "version": "4d5c1a83ceab4832f0f899aa9a29e43b83680c125ddf645b2476b83c8ec4578c"
       }
     },
     "plugins/bilibili_card": {
