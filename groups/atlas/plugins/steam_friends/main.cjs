@@ -2,7 +2,7 @@
 
 const { installPolling, isUsableProfile } = require("./poll.cjs");
 const { accountKey, accountIndex, accountsFor, altsFor, countUnit, chooseAlt } = require("./accounts.cjs");
-const { createPricing } = require("./library_value.cjs");
+const { createPricing, loadValueCovers } = require("./library_value.cjs");
 const { cleanText, createSummaryReader } = require("./player_summaries.cjs");
 const { createPresenceReader, createSteamKitPresenceReader, selectedFriends } = require("./presence.cjs");
 const { h } = require("@lxbot/plugin-sdk");
@@ -655,49 +655,6 @@ function computePollTransitions(records, profilesByAccount, prevSnapshots, nowMs
 
 function apply(ctx, config = {}) {
   const logger = ctx.logger("steam_friends");
-  // Upgrades cancel wakes. Restore the already-enabled invitation loop once
-  // from a live group dispatch, independently of the broadcast switch.
-  const revision = ctx.pluginMeta?.revision || "local";
-  let checkedInvitations = false;
-  ctx.middleware((session, next) => {
-    if (!checkedInvitations && session.scene === "group" && !session.signal.aborted &&
-        typeof ctx.steam?.call === "function") {
-      checkedInvitations = true;
-      session.background(async bg => {
-        const { statePath } = getPaths();
-        const previous = await withStoreLock(statePath, bg.signal, () => {
-          const state = loadState(statePath);
-          const last = state.invitationRevision;
-          if (!last || last === revision) return;
-          state.invitationRevision = revision;
-          saveState(statePath, state);
-          return last;
-        });
-        if (!previous) return;
-        try {
-          await ctx.wake.in("steam-invitations", 30_000);
-        } catch {
-          bg.signal.throwIfAborted();
-          await withStoreLock(statePath, bg.signal, () => {
-            const state = loadState(statePath);
-            if (state.invitationRevision !== revision) return;
-            state.invitationRevision = previous;
-            saveState(statePath, state);
-          });
-          checkedInvitations = false;
-          logger.warn("steam-invitations scheduling failed");
-        }
-      });
-    }
-    return next();
-  });
-  ctx.on("wake", async (event, session) => {
-    if (event.key !== "steam-invitations" || session.scene !== "group") return;
-    await ctx.wake.in(event.key, 30_000);
-    if ((await ctx.steam?.call("Friends.AcceptNext"))?.accepted) {
-      await ctx.wake.in(event.key, 3_000);
-    }
-  });
   const pollIntervalMs =
     typeof config.pollIntervalMs === "number" && config.pollIntervalMs > 0
       ? config.pollIntervalMs
@@ -726,7 +683,7 @@ function apply(ctx, config = {}) {
     typeof config.maxRenderFiles === "number" && config.maxRenderFiles > 0
       ? config.maxRenderFiles
       : MAX_RENDER_FILES;
-  const nowFn = typeof config.now === "function" ? config.now : () => Date.now();
+  const nowFn = typeof config.now === "function" ? config.now : () => ctx.wake.now();
   const statusCardRenderer =
     typeof config.renderStatusCard === "function" ? config.renderStatusCard : renderStatusCard;
   const valueCardRenderer = config.renderValueCard || renderValueCard;
@@ -981,6 +938,7 @@ function apply(ctx, config = {}) {
     });
     if (typeof result === "string") return result;
     const { record, updated, changed } = result;
+    if (changed) await watch.bindingsChanged(session);
     // Share the post-commit roster read with the summary. Metadata-only
     // updates never send another request, even if the first one timed out.
     const friends = changed && session.scene === "group"
@@ -1075,7 +1033,7 @@ function apply(ctx, config = {}) {
     const id = token && parseSteamIdentifier(token);
     if (isAlt && token && !id?.steamId64) return "请使用 /steam 解绑小号 [好友码]。";
     const { dataPath, statePath } = getPaths();
-    return withStoreLock(statePath, session.signal, () => {
+    const result = await withStoreLock(statePath, session.signal, () => {
       const store = loadRecords(dataPath);
       const alts = altsFor(store, userId);
       let existing;
@@ -1093,8 +1051,11 @@ function apply(ctx, config = {}) {
       saveRecords(dataPath, store);
       resetSnapshot(statePath, accountKey({ ...existing, isAlt }));
       const kind = isAlt ? "小号" : alts.length ? "主号" : "好友码";
-      return `已解绑你的 Steam ${kind}（原好友码：${existing.friendCode}）。`;
+      return { text: `已解绑你的 Steam ${kind}（原好友码：${existing.friendCode}）。` };
     });
+    if (typeof result === "string") return result;
+    await watch.bindingsChanged(session);
+    return result.text;
   }
 
   async function valueProfile(steamId64, parent) {
@@ -1154,18 +1115,20 @@ function apply(ctx, config = {}) {
     }
     const { steamId64, friendCode } = record || parsed;
     const valid = () => !record || stillBound([record]);
+    // Keep the last 10 seconds of the command budget for rendering.
+    const coverDeadline = performance.now() + 80_000;
     const report = await estimateLibrary(steamId64, session.signal);
     if (!valid()) return BINDING_CHANGED;
     if (typeof report === "string") return report;
     try {
       const games = [...new Set([...report.expensive, ...report.longest])];
-      const [profile, covers] = await Promise.all([
+      const [profile] = await Promise.all([
         valueProfile(steamId64, session.signal),
-        localizedCovers(games.map(g => g.capsule), imageCache, session.signal, config.coverTimeoutMs ?? 3200, 5),
+        loadValueCovers(games, imageCache, session.signal,
+          Math.max(0, Math.min(config.coverTimeoutMs ?? 11_000, Math.floor(coverDeadline - performance.now())))),
       ]);
       session.signal.throwIfAborted();
       if (!valid()) return BINDING_CHANGED;
-      for (const game of games) game.gameImageDataUri = covers.get(game.capsule);
       const accountLabel = record ? record.accountLabel || "主号" : "";
       const groupName = record?.accountLabel ? record.displayName.slice(`【${accountLabel}】`.length) : record?.displayName;
       const data = { ...report, ...profile, accountLabel, groupName: cleanText(groupName, 128), friendCode, nowMs: nowFn() };
@@ -1355,7 +1318,12 @@ function apply(ctx, config = {}) {
 
   const watch = installPolling(ctx, {
     logger, getPaths, wakeKey: WAKE_KEY, pollIntervalMs, pollTimeoutMs, notifyRenderTimeoutMs,
-    now: nowFn, pollReader: pollSummaries,
+    now: nowFn,
+    async pollReader(ids, signal) {
+      const friends = await selectedFriends(pollContext, ids, signal, config.friendsTimeoutMs);
+      const profiles = await pollSummaries(ids, signal, undefined, friends);
+      return { profiles, unavailable: friends.friendIds === null };
+    },
     computePollTransitions: (records, profiles, snapshots, observed, titles) =>
       computePollTransitions(records, profiles, snapshots, observed, titles, {
         stopConfirmMs: gameStopConfirmMs,
@@ -1393,7 +1361,7 @@ function apply(ctx, config = {}) {
       return `Steam 游戏状态播报当前：${statusText}（已绑定 ${accounts.length} ${countUnit(accounts)}，轮询间隔 ${interval}）。${summary}\n发送 /steam 播报 开 或 /steam 播报 关 切换。`;
     }
     if (WATCH_ON_TOKENS.has(mode)) {
-      const { changed, scheduled } = await watch.setEnabled(true, session.signal);
+      const { changed, scheduled } = await watch.setEnabled(true, session);
       if (!scheduled) return "播报设置已保存，但定时任务安排失败，请稍后重试 /steam 播报 开。";
       if (!changed) return `Steam 状态播报已处于开启状态（每 ${interval} 检查一次）。`;
       const accounts = Object.values(accountIndex(loadRecords(dataPath)));
@@ -1401,7 +1369,7 @@ function apply(ctx, config = {}) {
       return `✅ 已开启 Steam 状态播报（每 ${interval} 检查一次，首轮仅记录基线状态，不误报）。${hint}`;
     }
     if (WATCH_OFF_TOKENS.has(mode)) {
-      const { changed } = await watch.setEnabled(false, session.signal);
+      const { changed } = await watch.setEnabled(false, session);
       return changed ? "🛑 已关闭 Steam 状态播报。" : "Steam 状态播报原本就是关闭状态。";
     }
     return "参数无效，请使用：/steam 播报 开 或 /steam 播报 关";
