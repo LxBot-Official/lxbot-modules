@@ -1,5 +1,5 @@
 import { basename } from 'node:path';
-import { Notice, parseRepo } from './github.mjs';
+import { Notice, parseRepo, supportsWebhook } from './github.mjs';
 import manifest from './plugin.json' with { type: 'json' };
 
 const owner = { login: 'LxBot-Official', id: 368910578 };
@@ -36,7 +36,7 @@ export function installationLinks(targets, state, requested) {
   for (const [key, target] of Object.entries(targets)) {
     if (requested && key !== requested) continue;
     const repo = state.repos[key];
-    if (!repo?.events.some(event => event === 'commit' || event === 'release')) continue;
+    if (!repo?.events.some(supportsWebhook)) continue;
     if (repo.id !== undefined && (repo.id !== target.id || repo.ownerId !== target.ownerId)) continue;
     const binding = installationFor(targets, state, key);
     if (binding?.status === 'active' || binding?.status === 'pending') continue;

@@ -3,7 +3,10 @@ import { dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { h } from '@lxbot/plugin-sdk';
 import { appTargets, installationFor, installationLinks, updateInstallation, verifyInstallation } from './app.mjs';
-import { hint, Notice, parseEvents, parseRepo, publicReader, render, scan, subscribe, webhookEvent } from './github.mjs';
+import {
+  hint, nextReleaseRetry, Notice, parseEvents, parseRepo, publicReader, render, scan,
+  subscribe, supportsWebhook, trackRecheck, webhookEvent,
+} from './github.mjs';
 
 const HELP = [
   '/订阅 添加 owner/repo [事件]，也可填 GitHub 仓库网址',
@@ -12,7 +15,7 @@ const HELP = [
   '/订阅 列表',
   '/订阅 授权 [owner/repo] · 核对 GitHub App 访问范围',
   '/订阅 检查 [owner/repo]',
-  '/订阅 间隔 5–120（分钟）',
+  '/订阅 间隔 5–120（分钟，仅用于定时检查）',
   '/订阅 帮助 · 也可用 /gh 或 /ghsub',
 ].join('\n');
 
@@ -39,7 +42,26 @@ function save(path, state) {
 }
 
 const localTime = stamp => stamp ? new Date(Date.parse(stamp) + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '尚未检查';
-const hasRepos = state => Object.keys(state.repos).length > 0;
+
+function usesWebhook(binding, type) {
+  return binding?.status === 'active' && !binding.suspended && supportsWebhook(type);
+}
+
+function scheduledEvents(repo, binding) {
+  return repo.events.filter(type => {
+    if (!usesWebhook(binding, type)) return true;
+    const cursor = repo.cursors[type];
+    return type === 'commit' ? Boolean(cursor.pendingPush) : nextReleaseRetry(cursor) !== undefined;
+  });
+}
+
+function deliveryMode(repo, binding, minutes) {
+  const timed = repo.events.filter(type => !usesWebhook(binding, type));
+  if (!timed.length) return 'Webhook 实时推送';
+  const interval = `每 ${minutes} 分钟检查`;
+  if (timed.length === repo.events.length) return interval;
+  return `Webhook 实时推送 · ${timed.join(', ')} ${interval}`;
+}
 
 function withInstallLink(text, plans) {
   if (!plans.length) return text;
@@ -59,25 +81,22 @@ function withInstallLink(text, plans) {
 }
 
 function listing(state, targets, requested) {
-  const lines = [`GitHub 订阅 · 每 ${state.intervalMinutes} 分钟检查`];
-  if (!hasRepos(state)) lines.push('暂无订阅。发送 /订阅 帮助 查看用法。');
-  else {
-    lines.push('最近检查时间（北京时间）');
-    for (const [key, repo] of Object.entries(state.repos)) {
-      if (requested && key !== requested) continue;
-      const status = [localTime(repo.lastCheckedAt)];
-      if (Object.hasOwn(targets, key)) {
-        const binding = installationFor(targets, state, key);
-        if (binding?.status === 'pending') status.push('GitHub App 待核验');
-        else if (binding?.status === 'active') status.push(binding.suspended ? 'GitHub App 已暂停' : 'GitHub App 已安装');
-        else status.push('仅定时检查');
-      }
-      if (repo.errors) status.push(...new Set(Object.values(repo.errors)));
-      else if (repo.error) status.push(repo.error);
-      if (repo.pending) status.push('上次通知送达情况未知');
-      lines.push(`${repo.name} · ${repo.events.join(', ')}\n${status.join(' · ')}`);
-    }
+  const lines = ['GitHub 订阅'];
+  for (const [key, repo] of Object.entries(state.repos)) {
+    if (requested && key !== requested) continue;
+    const binding = installationFor(targets, state, key);
+    const status = [];
+    if (binding?.status === 'pending') status.push('GitHub App 待核验');
+    if (binding?.status === 'active' && binding.suspended) status.push('GitHub App 已暂停');
+    status.push(deliveryMode(repo, binding, state.intervalMinutes));
+    if (repo.events.some(type => !usesWebhook(binding, type)))
+      status.push('最近检查 ' + localTime(repo.lastCheckedAt) + '（北京时间）');
+    if (repo.errors) status.push(...new Set(Object.values(repo.errors)));
+    else if (repo.error) status.push(repo.error);
+    if (repo.pending) status.push('上次通知送达情况未知');
+    lines.push(`${repo.name} · ${repo.events.join(', ')}\n${status.join(' · ')}`);
   }
+  if (lines.length === 1) lines.push('暂无订阅。发送 /订阅 帮助 查看用法。');
   return withInstallLink(lines.join('\n'), installationLinks(targets, state, requested));
 }
 
@@ -98,16 +117,37 @@ function apply(ctx, config = {}) {
     return result;
   }
 
-  async function schedule(state, reset = false) {
-    if (stopped || !hasRepos(state)) return;
-    const interval = state.intervalMinutes * 60000;
+  function needsWake(state) {
+    return Object.entries(state.repos).some(([key, repo]) =>
+      scheduledEvents(repo, installationFor(targets, state, key)).length > 0);
+  }
+
+  async function schedule(state, mode = 'restore') {
+    if (stopped) return;
+    scheduleReady = false;
+    const current = state.scheduledRevision === revision;
+    if (!needsWake(state)) {
+      if (state.nextPollAt) {
+        if (current) await ctx.wake.cancel('poll');
+        delete state.nextPollAt;
+        delete state.scheduledRevision;
+        delete state.scheduledAt;
+        save(path, state);
+      }
+      scheduleReady = true;
+      return;
+    }
     const now = Date.now();
-    const due = reset || !state.nextPollAt ? now + interval :
+    if (mode === 'restore' && current && state.nextPollAt > now) {
+      scheduleReady = true;
+      return;
+    }
+    const interval = state.intervalMinutes * 60000;
+    const due = mode === 'reset' || !state.nextPollAt ? now + interval :
       Math.max(now + 5000, Math.min(now + interval, state.nextPollAt));
     try {
       await ctx.wake.schedule('poll', new Date(due), { due });
     } catch {
-      scheduleReady = false;
       throw new Notice('定时检查暂未启动，请稍后发送 /订阅 检查 重试。');
     }
     if (stopped) return;
@@ -118,22 +158,15 @@ function apply(ctx, config = {}) {
     scheduleReady = true;
   }
 
-  // A persistent wake survives a host restart. On upgrades the previous
-  // revision's wake is cancelled. Some hosts require a live dispatch to
-  // restore it, so retry passively on the first message if loading failed.
-  async function restore(state) {
-    if (scheduleReady) return;
-    if (!hasRepos(state)) { scheduleReady = true; return; }
-    if (state.scheduledRevision === revision && state.nextPollAt > Date.now()) scheduleReady = true;
-    else await schedule(state);
-  }
-  if (existsSync(path)) serial(restore).catch(() => {});
+  // Only a chat dispatch or a wake can change durable timers. Reconcile
+  // after an upgrade or an HTTP event on the next ordinary message.
+  if (existsSync(path)) serial(schedule).catch(() => {});
   ctx.middleware((session, next) => {
-    if (!scheduleReady && existsSync(path)) session.background(() => serial(restore));
+    if (!scheduleReady && existsSync(path)) session.background(() => serial(schedule));
     return next();
   });
 
-  async function check(state, session, key, deadline, webhook) {
+  async function check(state, session, key, deadline, { scheduled, webhook } = {}) {
     const failures = [];
     let sent = 0;
     // Check neglected repositories first if one poll runs out of time.
@@ -142,13 +175,15 @@ function apply(ctx, config = {}) {
     if (!selected.length || !selected[0]) return '暂无此订阅。';
     for (const repo of selected) {
       if (stopped || session.signal.aborted) return;
+      const binding = installationFor(targets, state, repo.name.toLowerCase());
+      const events = scheduled ? scheduledEvents(repo, binding) : webhook ? [webhook.type] : repo.events;
+      if (!events.length) continue;
       if (Date.now() > deadline) {
         failures.push('检查超时，其余仓库将在下次优先检查。');
         break;
       }
       if (!webhook) {
         repo.lastAttemptAt = Date.now();
-        const binding = installationFor(targets, state, repo.name.toLowerCase());
         if (binding?.status === 'pending') {
           try {
             await verifyInstallation(ctx.github, read, repo, binding);
@@ -157,7 +192,7 @@ function apply(ctx, config = {}) {
           }
         }
       }
-      const events = webhook ? [webhook.type] : repo.events;
+      const before = { ...repo.cursors };
       const changes = [];
       const errors = repo.errors ?? {};
       const results = await Promise.allSettled(events.map(type =>
@@ -202,10 +237,10 @@ function apply(ctx, config = {}) {
           }
         }
       }
-      if (webhook?.releaseId && errors.release) {
-        const retry = repo.cursors.release.retry ??= [];
-        if (!retry.includes(webhook.releaseId)) retry.push(webhook.releaseId);
+      for (const type of events) {
+        trackRecheck(type, before[type], repo.cursors[type], webhook, errors[type]);
       }
+      if (webhook && Boolean(state.nextPollAt) !== needsWake(state)) scheduleReady = false;
       const issues = events.filter(type => errors[type]).map(type => errors[type]);
       if (issues.length) failures.push(`${repo.name} · ${[...new Set(issues)].join(' ')}`);
       if (!Object.keys(errors).length) {
@@ -232,7 +267,8 @@ function apply(ctx, config = {}) {
             if (stopped) return;
             save(path, state);
             await schedule(state);
-            return withInstallLink(`${reply}\n每 ${state.intervalMinutes} 分钟检查一次。`,
+            const mode = deliveryMode(state.repos[key], installationFor(targets, state, key), state.intervalMinutes);
+            return withInstallLink(`${reply}\n${mode}。`,
               installationLinks(targets, state, key));
           }
           case '取消': case '删除': case 'rm': case 'remove': {
@@ -241,42 +277,35 @@ function apply(ctx, config = {}) {
             const repo = state.repos[key];
             if (!repo) return '暂无此订阅。';
             delete state.repos[key];
-            if (!hasRepos(state)) {
-              delete state.nextPollAt;
-              delete state.scheduledRevision;
-              delete state.scheduledAt;
-              scheduleReady = true;
-              save(path, state);
-              await ctx.wake.cancel('poll');
-            } else {
-              save(path, state);
-              await restore(state);
-            }
+            save(path, state);
+            await schedule(state);
             return `已取消订阅 ${repo.name}`;
           }
           case '间隔': case 'interval': {
             if (rest.length || !/^\d+$/.test(value) || Number(value) < 5 || Number(value) > 120) return '请输入 5–120 之间的整数分钟数。';
             state.intervalMinutes = Number(value);
             save(path, state);
-            await schedule(state, true);
-            return `检查间隔已设为 ${state.intervalMinutes} 分钟。`;
+            await schedule(state, 'reset');
+            return `定时检查间隔已设为 ${state.intervalMinutes} 分钟。`;
           }
           case '授权': case 'install': {
             if (rest.length) return HELP;
-            await restore(state);
+            await schedule(state);
             const key = value && parseRepo(value).toLowerCase();
             if (key && !state.repos[key]) return '暂无此订阅。';
             const plans = installationLinks(targets, state, key);
             if (!plans.length) return listing(state, targets, key);
             return withInstallLink('GitHub App · LxBot Agent', plans);
           }
-          case '检查': case 'check':
+          case '检查': case 'check': {
             if (rest.length) return HELP;
             // Re-enabling a revision can leave a future timestamp but no host wake.
-            await schedule(state);
-            return check(state, session, value && parseRepo(value).toLowerCase(), deadline);
+            const result = await check(state, session, value && parseRepo(value).toLowerCase(), deadline);
+            await schedule(state, 'refresh');
+            return result;
+          }
           case '': case '列表': case 'list': case 'ls':
-            await restore(state);
+            await schedule(state);
             return listing(state, targets);
           default: return HELP;
         }
@@ -289,8 +318,8 @@ function apply(ctx, config = {}) {
     return serial(async state => {
       if (!event) {
         if (!updateInstallation(targets, state, body)) return;
-        // A duplicate signed body is acknowledged by the host without dispatch.
-        // Save pending installations before calling GitHub so a poll can finish verification.
+        // Persist pending verification before the network call, even if GitHub is down.
+        scheduleReady = false;
         save(path, state);
         for (const key of Object.keys(targets)) {
           const repo = state.repos[key];
@@ -313,7 +342,7 @@ function apply(ctx, config = {}) {
         if (!releases.includes(event.releaseId)) releases.push(event.releaseId);
         save(path, state);
       } else if (binding.status === 'active') {
-        await check(state, session, key, Date.now() + 50000, event);
+        await check(state, session, key, Date.now() + 50000, { webhook: event });
       }
     });
   });
@@ -322,14 +351,20 @@ function apply(ctx, config = {}) {
     if (event.key !== 'poll') return;
     const deadline = Date.now() + 50000;
     return serial(async state => {
-      if (!hasRepos(state) || (event.payload?.due && event.payload.due !== state.nextPollAt)) return;
-      scheduleReady = false;
-      // Reserve the next tick before network I/O, then reset it on completion.
-      await schedule(state, true).catch(() => {});
+      if (event.payload?.due && event.payload.due !== state.nextPollAt) return;
+      // Old wakes can outlive the switch to webhooks. Never read a covered
+      // feed or rearm the timer unless there is work for it.
+      if (!needsWake(state)) return schedule(state);
+      // A failed reservation must not discard the work already due.
       try {
-        await check(state, session, null, deadline);
+        await schedule(state, 'reset');
+      } catch (error) {
+        if (!(error instanceof Notice)) throw error;
+      }
+      try {
+        await check(state, session, null, deadline, { scheduled: true });
       } finally {
-        if (!session.signal.aborted) await schedule(state, true);
+        if (!session.signal.aborted) await schedule(state, scheduleReady ? 'restore' : 'reset');
       }
     });
   });
