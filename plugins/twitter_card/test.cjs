@@ -349,3 +349,20 @@ test('middleware pairs card image with one detail link button and keeps media at
     attrs: { label: DETAIL_BUTTON_LABEL, url: 'https://x.com/plain_author/status/6000000000000000001' }
   });
 });
+
+test('passes two to four photos to xeet unchanged and in order', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'twitter-card-carousel-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const items = await Promise.all(['red', 'green', 'blue', 'yellow'].map(async (background, i) => {
+    const file = path.join(dir, `${i}.png`);
+    await sharp({ create: { width: 80, height: 40, channels: 3, background } }).png().toFile(file);
+    return { path: file };
+  }));
+  const expected = items.map(item => ({
+    kind: 'image', width: 80, height: 40, duration: undefined, data: fs.readFileSync(item.path, 'base64')
+  }));
+  for (const n of [2, 3, 4]) {
+    const post = await toPost({ text: 'Photos', mediaItems: items.slice(0, n) });
+    assert.deepEqual(post.media, expected.slice(0, n));
+  }
+});
