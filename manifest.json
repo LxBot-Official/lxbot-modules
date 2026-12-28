@@ -290,6 +290,19 @@
         "test.cjs": "7da5dc3e1842ce19bf7b716642bdf9810a7b329a"
       }
     },
+    "groups/atlas/plugins/tweet_stitch": {
+      "version": "8881e30d2d2569d352889f0d47d1d7f3dd471e5d1d0b71cc96c8a46773975c07",
+      "files": {
+        "main.cjs": "9fe0c7f8fc0e39b5f1263ea0f4b034b8beb75810",
+        "plugin.json": "e300fa9e8d25308970cedb8feb83954cfa023111",
+        "test.cjs": "857f565bd89d6e96edc68fff1c71150651d96c62"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "7cf263336610ce7afd754da017dd9f916327f680fd6f69f1a304f83156753abe",
+        "version": "8881e30d2d2569d352889f0d47d1d7f3dd471e5d1d0b71cc96c8a46773975c07"
+      }
+    },
     "groups/atlas/plugins/what_to_eat": {
       "version": "36e4d2a4f910f93d5f43b2cec7b6646126f9941cc6546f00b4ebd72f928dd232",
       "release": {

@@ -1,0 +1,6 @@
+{
+  "name": "tweet_stitch",
+  "description": "按原顺序无缝拼接同条 X 推文的多张静态图片",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}
