@@ -469,29 +469,6 @@ async function postDetails(data, defaultNow) {
   };
 }
 
-// A PNG cannot scroll the xeet carousel. Present all photos as one raster attachment;
-// xeet still draws the entire post and the attachment's frame. Keep native video controls.
-async function photoSheet(media) {
-  const width = 1136; // 2 × (600 CSS px minus two 16 px insets)
-  const gap = 8;
-  const col = (width - gap) / 2;
-  const ratios = media.map(item => item.width / item.height).sort((a, b) => a - b);
-  const typical = ratios[Math.floor(ratios.length / 2)];
-  const idealHeight = media.length === 2 ? col / typical : 2 * col / typical + gap;
-  const height = 2 * Math.round(Math.max(320, Math.min(1008, idealHeight)) / 2);
-  const row = (height - gap) / 2;
-  const cells = media.length === 3
-    ? [[0, 0, col, height], [col + gap, 0, col, row], [col + gap, row + gap, col, row]]
-    : media.map((_, i) => [(i % 2) * (col + gap), Math.floor(i / 2) * (row + gap), col, media.length === 2 ? height : row]);
-  const images = await Promise.all(media.map(async (item, i) => {
-    const [left, top, w, h] = cells[i];
-    const input = await sharp(item.bytes).rotate().resize(w, h, { fit: 'contain', background: '#f4f5f6' }).png().toBuffer();
-    return { input, left, top };
-  }));
-  const bytes = await sharp({ create: { width, height, channels: 3, background: 'white' } }).composite(images).png().toBuffer();
-  return { kind: 'image', width, height, data: bytes.toString('base64') };
-}
-
 async function readMedia(item) {
   const bytes = await fs.readFile(item.path);
   const meta = await sharp(bytes).metadata();
@@ -499,7 +476,7 @@ async function readMedia(item) {
   const height = Number(item.height) || meta.height;
   const kind = item.isGif ? 'gif' : item.isVideo ? 'video' : 'image';
   const duration = kind === 'video' && item.duration ? String(item.duration).split(':').reduce((n, part) => n * 60 + Number(part), 0) : undefined;
-  return { bytes, width, height, kind, duration };
+  return { width, height, kind, duration, data: bytes.toString('base64') };
 }
 
 async function toPost(data) {
@@ -509,11 +486,7 @@ async function toPost(data) {
   for (const item of data.mediaItems || []) {
     try { media.push(await readMedia(item)); } catch { /* Treat an unreadable download like a missing attachment. */ }
   }
-  if (media.length > 1 && media.every(item => item.kind === 'image')) {
-    post.media = [await photoSheet(media)];
-  } else if (media.length) {
-    post.media = media.map(({ bytes, ...item }) => ({ ...item, data: bytes.toString('base64') }));
-  }
+  if (media.length) post.media = media;
   if (data.quote) post.quote = await postDetails(data.quote, now);
   if (!post.text && !post.media && !post.quote) post.text = '（无正文）';
   return post;

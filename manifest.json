@@ -292,15 +292,15 @@
     },
     "groups/atlas/plugins/tweet_stitch": {
       "version": "8881e30d2d2569d352889f0d47d1d7f3dd471e5d1d0b71cc96c8a46773975c07",
-      "files": {
-        "main.cjs": "9fe0c7f8fc0e39b5f1263ea0f4b034b8beb75810",
-        "plugin.json": "e300fa9e8d25308970cedb8feb83954cfa023111",
-        "test.cjs": "857f565bd89d6e96edc68fff1c71150651d96c62"
-      },
       "release": {
         "source": "standalone",
         "revision": "7cf263336610ce7afd754da017dd9f916327f680fd6f69f1a304f83156753abe",
         "version": "8881e30d2d2569d352889f0d47d1d7f3dd471e5d1d0b71cc96c8a46773975c07"
+      },
+      "files": {
+        "main.cjs": "9fe0c7f8fc0e39b5f1263ea0f4b034b8beb75810",
+        "plugin.json": "e300fa9e8d25308970cedb8feb83954cfa023111",
+        "test.cjs": "857f565bd89d6e96edc68fff1c71150651d96c62"
       }
     },
     "groups/atlas/plugins/what_to_eat": {
@@ -515,7 +515,7 @@
       }
     },
     "plugins/twitter_card": {
-      "version": "209b256bf164b5d01339186c6bb273ea09bd68de5f60bde50309549a845bb7e0",
+      "version": "8a812954d9cebb100203f89c95f18782abf088271b9d577a4e555d122a812703",
       "dependencies": [
         "Node.js 24",
         "@lxbot/plugin-sdk",
@@ -526,8 +526,8 @@
       ],
       "release": {
         "source": "home",
-        "revision": "8789ae391dd022da328bec2f2e7eb20b25b2cdb51bc44088cd16d2150005f3d8",
-        "version": "209b256bf164b5d01339186c6bb273ea09bd68de5f60bde50309549a845bb7e0",
+        "revision": "541f0062b18ccb41d9155dbdbb8291f5cc4ddcdb22ed424b4273bb871f3f0008",
+        "version": "8a812954d9cebb100203f89c95f18782abf088271b9d577a4e555d122a812703",
         "separate": [
           "test.cjs"
         ]
@@ -535,8 +535,8 @@
       "files": {
         "main.cjs": "129a0e8c0e3369bc71e811d1b7b00eb3d234ed8b",
         "plugin.json": "e2c8faa1ad3f4b8649ccc9bf44efed10943a270f",
-        "render_card.js": "ca7593c0cea1fd24946b69b24f35d85610204dd9",
-        "test.cjs": "8b7dd9bbf7bfd901cfbf06ef2635ccea3ec23299"
+        "render_card.js": "82287fffee0f1763660bc3e2a9c499781b0f4457",
+        "test.cjs": "abe92babf209dd52b525a4db5745be20f4eb6b97"
       }
     },
     "sandbox": {
