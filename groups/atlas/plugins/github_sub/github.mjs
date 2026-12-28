@@ -231,7 +231,7 @@ export async function subscribe(read, state, input, events, deadline) {
   const name = parseRepo(data.full_name);
   const key = name.toLowerCase();
   const old = state.repos[key];
-  const repo = { name, events, cursors: {}, etags: {}, lastCheckedAt: old?.lastCheckedAt ?? new Date().toISOString() };
+  const repo = { name, id: data.id, ownerId: data.owner?.id, events, cursors: {}, etags: {}, lastCheckedAt: old?.lastCheckedAt ?? new Date().toISOString() };
   if (state.installations?.[key] && state.installations[key].repoId !== data.id) delete state.installations[key];
   const summary = {};
   await Promise.all([...new Set(['release', 'commit', ...events])].map(async type => {
@@ -257,7 +257,8 @@ export async function subscribe(read, state, input, events, deadline) {
   }));
   if (!old) state.lastCheckedAt = repo.lastCheckedAt = new Date().toISOString();
   state.repos[key] = repo;
-  return `${old ? '已更新订阅' : '已订阅'} ${name}（${events.join(', ')}）\n最新 Release  ${summary.release}\n最新 Commit  ${summary.commit}`;
+  const reply = `${old ? '已更新订阅' : '已订阅'} ${name}（${events.join(', ')}）\n最新 Release  ${summary.release}\n最新 Commit  ${summary.commit}`;
+  return { key, reply };
 }
 
 export function render(name, changes) {

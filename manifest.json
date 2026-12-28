@@ -71,22 +71,22 @@
       }
     },
     "groups/atlas/plugins/github_sub": {
-      "version": "ca51096ae79f60a8ac0e8be66eb74d07137b55eb1f3dcec3e5f63b96619f46e5",
+      "version": "3f9b04ee8f5c4423a50a9c836942be20b1a832ec04c1c61f5e27e6642a0f5078",
       "release": {
         "source": "standalone",
-        "revision": "ca4f5df547c363389fe5516cf4dad9e62338d2a6c6302216992c6062bccbc47f",
-        "version": "ca51096ae79f60a8ac0e8be66eb74d07137b55eb1f3dcec3e5f63b96619f46e5",
+        "revision": "b5767a4788b98b18e74e20726776dd3589ebde11952744287b3a6acb251f1500",
+        "version": "3f9b04ee8f5c4423a50a9c836942be20b1a832ec04c1c61f5e27e6642a0f5078",
         "separate": [
           "plugin.json"
         ]
       },
       "files": {
-        "README.md": "413f029275780e7cbc42cbe7da9427979107eb1b",
-        "app.mjs": "620343ee1a0fe25f48761521c937e16bdf136133",
-        "github.mjs": "58090b784f312be39ce75b967a72d4e4eda9ea9b",
-        "main.mjs": "ea12b62dac7bcda99de90cbe6d33852472da4fe9",
+        "README.md": "4ab71f67d7608622ff42d4b84a3c8fc8d98334ab",
+        "app.mjs": "60254b48548499a7bba9b02f22ddfef45b397768",
+        "github.mjs": "85e13aad2bacd44dac03f26cd133b6c5f027da1a",
+        "main.mjs": "c4ceb932f562339f162547b2e39c1117d1a2bc0e",
         "plugin.json": "2fd7f763cb3af4184ac042591f7edc58e2af6ea1",
-        "test.mjs": "bbf29ca77c0a19b2565a979a3ba65315eabea739"
+        "test.mjs": "d035d139fb9c9b95cf480770b39b6d266820cff2"
       }
     },
     "groups/atlas/plugins/image_tools": {

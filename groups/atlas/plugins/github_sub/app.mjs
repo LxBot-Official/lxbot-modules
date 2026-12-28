@@ -30,9 +30,37 @@ async function lookupApp(github) {
   return app;
 }
 
+// GitHub defaults to all repositories if repository_ids[] is absent.
+export function installationLinks(targets, state, requested) {
+  const groups = new Map();
+  for (const [key, target] of Object.entries(targets)) {
+    if (requested && key !== requested) continue;
+    const repo = state.repos[key];
+    if (!repo?.events.some(event => event === 'commit' || event === 'release')) continue;
+    if (repo.id !== undefined && (repo.id !== target.id || repo.ownerId !== target.ownerId)) continue;
+    const binding = installationFor(targets, state, key);
+    if (binding?.status === 'active' || binding?.status === 'pending') continue;
+    const group = groups.get(target.ownerId) ?? new Map();
+    group.set(target.id, repo.name);
+    groups.set(target.ownerId, group);
+  }
+  const plans = [];
+  for (const [ownerId, repos] of groups) {
+    const entries = [...repos];
+    for (let i = 0; i < entries.length; i += 100) {
+      const batch = entries.slice(i, i + 100);
+      const url = new URL(`https://github.com/apps/${slug}/installations/new/permissions`);
+      url.searchParams.set('suggested_target_id', String(ownerId));
+      for (const [id] of batch) url.searchParams.append('repository_ids[]', String(id));
+      plans.push({ repositories: batch.map(([, name]) => name), url: url.href });
+    }
+  }
+  return plans;
+}
+
 // Called by the Agent with the current conversation's plugins(action: "callbacks") result.
 // The endpoint itself must never appear in the result or in a group reply.
-export async function prepareApp(github, callbacks, revision) {
+export async function prepareApp(github, callbacks, revision, state, targets = appTargets) {
   const matches = callbacks.items.filter(row =>
     row.name === 'github_sub' && row.scope === 'conversation' && row.kind === 'plugin' &&
     row.endpoint === 'github' && row.state === 'active' && row.parentId === null &&
@@ -42,7 +70,7 @@ export async function prepareApp(github, callbacks, revision) {
       matches[0].revision !== revision || !/^https:\/\/agent\.lxns\.net\/callbacks\/[a-f0-9]{48}$/.test(matches[0].url))
     throw new Notice('请先确认本会话 github_sub 的长期签名回调。');
   const app = await lookupApp(github);
-  return { owner: owner.login, appId: app.id, install: `https://github.com/apps/${slug}/installations/new` };
+  return { owner: owner.login, appId: app.id, installations: installationLinks(targets, state) };
 }
 
 // Enforcement (raw body HMAC and replay filtering) is in the host, BEFORE dispatch.
@@ -70,7 +98,9 @@ for (const [key, target] of Object.entries(appTargets)) {
 if (import.meta.main) {
   const { json } = await import('node:stream/consumers');
   const { createClient } = await import('/agent/current/global/plugins/github_client/index.mjs');
-  const plan = await prepareApp(createClient(), await json(process.stdin), basename(import.meta.dirname));
+  const { readFile } = await import('node:fs/promises');
+  const state = JSON.parse(await readFile('/workspace/github-sub/state.json', 'utf8'));
+  const plan = await prepareApp(createClient(), await json(process.stdin), basename(import.meta.dirname), state);
   console.log(JSON.stringify(plan));
 }
 
