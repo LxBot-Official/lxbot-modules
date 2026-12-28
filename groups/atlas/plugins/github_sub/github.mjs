@@ -28,6 +28,10 @@ export function parseEvents(value = 'release,commit') {
   return types.filter(key => selected.has(key));
 }
 
+export function supportsWebhook(type) {
+  return type === 'commit' || type === 'release';
+}
+
 // Webhooks are hints. Only the public API can supply notification content or advance a cursor.
 export function webhookEvent(body) {
   const repo = body?.repository;
@@ -38,7 +42,7 @@ export function webhookEvent(body) {
     return { type: 'release', releaseId: body.release.id };
   }
   if (typeof repo.default_branch === 'string' && repo.default_branch && body.ref === `refs/heads/${repo.default_branch}` &&
-      body.deleted === false && typeof body.after === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(body.after)) return { type: 'commit' };
+      body.deleted === false && typeof body.after === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(body.after)) return { type: 'commit', after: body.after.toLowerCase() };
 }
 
 // Only public, anonymous GETs can supply data. Signed HEAD requests are
@@ -125,6 +129,42 @@ function item(type, row) {
   throw new Notice('GitHub 返回的动态格式异常，已保留原记录。');
 }
 
+const maxRechecks = 2;
+
+// Exhausted IDs remain available for an explicit check. One unavailable
+// release must not block other queued publications.
+export function nextReleaseRetry(cursor) {
+  return cursor.retry?.find(id => (cursor.attempts?.[id] ?? 0) < maxRechecks);
+}
+
+// The public API may lag a signed event. Carry retry state across feed
+// replacements and only settle it after the chat delivery is known.
+export function trackRecheck(type, before, cursor, webhook, error) {
+  if (type === 'commit') {
+    const after = webhook?.after ?? before.pendingPush?.after;
+    if (!after) return;
+    const remaining = webhook ? maxRechecks : before.pendingPush.remaining - 1;
+    if (remaining && (error || !cursor.ids.includes(after))) cursor.pendingPush = { after, remaining };
+    else delete cursor.pendingPush;
+    return;
+  }
+  if (type !== 'release') return;
+  if (webhook && error) {
+    const retry = cursor.retry ??= [];
+    if (!retry.includes(webhook.releaseId)) retry.push(webhook.releaseId);
+  }
+  const attempted = nextReleaseRetry(before);
+  const attempts = {};
+  for (const id of cursor.retry ?? []) {
+    if (id === webhook?.releaseId) continue;
+    const count = before.attempts?.[id] ?? 0;
+    if (!webhook && id === attempted && error) attempts[id] = count + 1;
+    else if (count) attempts[id] = count;
+  }
+  if (Object.keys(attempts).length) cursor.attempts = attempts;
+  else delete cursor.attempts;
+}
+
 export async function scan(read, name, type, cursor, etag, deadline, releaseId) {
   if (parseRepo(name) !== name || !types.includes(type)) throw new Notice('请检查订阅记录。');
   const path = `/repos/${name}/${endpoints[type]}`;
@@ -132,9 +172,9 @@ export async function scan(read, name, type, cursor, etag, deadline, releaseId) 
   if (type !== 'release' || !cursor) return feed;
 
   // A draft can be published far behind page one. Retry one failed delivery
-  // per poll even if the feed returned 304, independently of its watermark.
+  // per check even if the feed returned 304, independently of its watermark.
   const retry = cursor.retry ?? [];
-  const id = releaseId ?? retry[0];
+  const id = releaseId ?? nextReleaseRetry(cursor) ?? retry[0];
   if (id === undefined) return feed;
   const next = { ...(feed?.cursor ?? cursor) };
   const updates = feed?.updates ?? [];

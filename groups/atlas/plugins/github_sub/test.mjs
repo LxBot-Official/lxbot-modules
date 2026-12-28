@@ -197,6 +197,163 @@ async function install(h, api) {
   assert.deepEqual((await webhook(h, created)).messages, []);
 }
 
+test('fully covered subscriptions retire old wakes and never poll on restart or manual checks', async t => {
+  const { cmd, h, api, state, statePath, wake } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  const stale = h.wakes.at(-1).payload;
+  await install(h, api);
+  const migrated = state();
+  migrated.scheduledRevision = 'older';
+  writeFileSync(statePath, JSON.stringify(migrated));
+  const fresh = await createTestContext();
+  t.after(() => fresh.dispose());
+  await fresh.load({ name: 'public_fixture', apply(ctx) { ctx.set('github', api); } });
+  await fresh.load(plugin, { statePath, appTargets: targets });
+  api.calls.length = 0;
+  const list = await command(fresh, '/gh list');
+  assert.match(list, /Webhook 实时推送/);
+  assert.doesNotMatch(list, /分钟|最近检查/);
+  await command(fresh, '/gh interval 5');
+  await fresh.message('hello');
+  await wake(stale);
+  assert.equal(state().nextPollAt, undefined);
+  assert.equal(state().scheduledRevision, undefined);
+  assert.deepEqual(api.calls, []);
+  api.items.commits.unshift(commit(2));
+  assert.match(await command(fresh, '/gh check'), /change 2/);
+  assert.deepEqual((await webhook(fresh, push)).messages, []);
+  assert.deepEqual(fresh.wakes, []);
+});
+
+test('only uncovered feeds and repositories are queried until the last timed subscription is gone', async t => {
+  const { cmd, h, api, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget all');
+  await cmd('/gh add Example/Other commit');
+  await install(h, api);
+  assert.match(await cmd('/gh list'), /pr, issue 每 10 分钟检查/);
+  api.calls.length = 0;
+  await wake({ due: state().nextPollAt });
+  assert.deepEqual([...new Set(api.calls.map(call => call.path))].sort(), [
+    '/repos/Example/Other/commits', '/repos/Example/Widget/issues', '/repos/Example/Widget/pulls',
+  ]);
+  await cmd('/gh rm Example/Other');
+  const reply = await cmd('/gh add Example/Widget');
+  assert.match(reply, /Webhook 实时推送/);
+  assert.equal(state().nextPollAt, undefined);
+  assert.equal(h.wakes.at(-1).type, 'cancel');
+});
+
+test('suspending or removing the App restores a wake through chat and resuming stops it', async t => {
+  const { cmd, h, api, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  await install(h, api);
+  await h.message('hello');
+  assert.equal(state().nextPollAt, undefined);
+  for (const body of [change('suspend', 1), change('removed', 3, { repositories_removed: [row] })]) {
+    await webhook(h, body);
+    await h.message('hello');
+    const scheduled = h.wakes.at(-1);
+    assert.equal(scheduled.type, 'schedule');
+    if (body.action === 'suspend') {
+      await webhook(h, change('unsuspend', 2));
+      api.calls.length = 0;
+      await wake(scheduled.payload);
+      assert.equal(state().nextPollAt, undefined);
+      assert.deepEqual(api.calls, []);
+    }
+  }
+});
+
+test('a webhook error rechecks only the affected feed and persistent failures stop', async t => {
+  const { cmd, h, api, state, wake } = await setup(t);
+  await cmd('/gh add Example/Widget');
+  await install(h, api);
+  await h.message('hello');
+  api.error.commits = 503;
+  await assert.rejects(webhook(h, push), /503/);
+  assert.equal(state().nextPollAt, undefined);
+  await h.message('hello');
+  api.calls.length = 0;
+  for (let i = 0; i < 2; i++) {
+    const due = state().nextPollAt;
+    assert.ok(due);
+    await wake({ due });
+  }
+  assert.deepEqual([...new Set(api.calls.map(call => call.type))], ['commits']);
+  assert.equal(state().nextPollAt, undefined);
+  assert.match(await cmd('/gh list'), /503/);
+  delete api.error.commits;
+  api.items.commits.unshift(commit(2));
+  assert.match((await webhook(h, push)).messages[0].text, /change 2/);
+  assert.equal(state().nextPollAt, undefined);
+});
+
+test('a push still missing after a second 304 is checked once more', async t => {
+  const { cmd, h, api, state, wake } = await setup(t, true);
+  await cmd('/gh add Example/Widget commit');
+  await install(h, api);
+  await h.message('idle');
+  assert.deepEqual((await webhook(h, push)).messages, []);
+  await h.message('retry');
+  assert.ok(state().nextPollAt);
+  assert.deepEqual((await wake()).messages, []);
+  assert.ok(state().nextPollAt);
+  api.items.commits.unshift(commit(2));
+  assert.match((await wake()).messages[0].text, /change 2/);
+  assert.equal(state().nextPollAt, undefined);
+});
+
+test('old queued releases survive upgrade, feed changes and failures of other releases', async t => {
+  const { cmd, h, api, state, statePath, wake } = await setup(t);
+  await cmd('/gh add Example/Widget release');
+  await install(h, api);
+  const old = state();
+  old.scheduledRevision = 'older';
+  old.repos[key].errors = { release: 'HTTP 503' };
+  old.repos[key].cursors.release.retry = [2, 3];
+  writeFileSync(statePath, JSON.stringify(old));
+  await cmd('/gh list');
+  assert.ok(state().nextPollAt);
+  const fail = '/repos/Example/Widget/releases/2';
+  api.error[fail] = 503;
+  api.items.releases.unshift(release(4));
+  assert.match((await wake()).messages[0].text, /tag\/v4/);
+  assert.ok(state().nextPollAt);
+  api.items.releases.push(release(3));
+  assert.match((await wake()).messages[0].text, /tag\/v3/);
+  assert.ok(state().nextPollAt);
+  api.items.releases.unshift(release(5));
+  assert.match((await wake()).messages[0].text, /tag\/v5/);
+  assert.equal(state().nextPollAt, undefined);
+  assert.equal(api.calls.filter(c => c.path === fail).length, 2);
+  delete api.error[fail];
+  api.items.releases.push(release(2));
+  assert.match(await cmd('/gh check'), /tag\/v2/);
+  assert.equal(state().nextPollAt, undefined);
+});
+
+test('a failed wake reservation still runs the current check and rearms on completion', async t => {
+  const { cmd, api, statePath, state } = await setup(t);
+  await cmd('/gh add Example/Widget issue');
+  const sent = [];
+  let attempts = 0;
+  const runtime = await createPluginContext({ bridge: {
+    async scheduleWake() {
+      if (++attempts === 1) throw Error('temporary failure');
+      return { ok: true };
+    },
+    async send(message) { sent.push(message); return { status: 'delivered' }; },
+  } });
+  t.after(() => runtime.dispose());
+  await runtime.loadPlugin({ name: 'fixture', revision: 'test', scope: 'test' }, { apply(ctx) { ctx.set('github', api); } });
+  await runtime.loadPlugin({ name: 'github_sub', revision: 'test', scope: 'test' }, plugin, { statePath });
+  api.items.issues.unshift(ticket(3));
+  await runtime.dispatchEvent('wake', { runId: 'test', plugin: 'github_sub', event: { key: 'poll' }, sessionData: {} });
+  assert.equal(sent.length, 1);
+  assert.equal(state().repos[key].cursors.issue.number, 3);
+  assert.equal(attempts, 2);
+});
+
 test('App deliveries require a current, selected and verified public subscription', async t => {
   const { cmd, h, api, state, wake } = await setup(t);
   await cmd('/gh add Example/Widget');
@@ -217,7 +374,7 @@ test('App deliveries require a current, selected and verified public subscriptio
   assert.deepEqual(state(), original);
   await cmd('/gh rm Example/Other');
   await install(h, api);
-  assert.match(await cmd('/gh list'), /GitHub App 已安装/);
+  assert.match(await cmd('/gh list'), /Webhook 实时推送/);
   await cmd('/gh add Example/Widget');
   assert.equal(state().installations[key].id, 4);
   await cmd('/gh rm Example/Widget');
@@ -225,7 +382,7 @@ test('App deliveries require a current, selected and verified public subscriptio
   assert.deepEqual((await webhook(h, push)).messages, []);
   assert.equal(api.calls.length, 0);
   await cmd('/gh add Example/Widget');
-  assert.match(await cmd('/gh list'), /GitHub App 已安装/);
+  assert.match(await cmd('/gh list'), /Webhook 实时推送/);
   api.items.commits.unshift(commit(2));
   for (const body of [{ ...push, installation: undefined }, { ...push, installation: { id: 33 } },
     { ...push, repository: { ...repository, id: 12 } }])
@@ -284,7 +441,7 @@ test('suspension ordering and owner changes are independent of repository select
   t.after(() => other.dispose());
   await other.load({ name: 'public_fixture', apply(ctx) { ctx.set('github', api); } });
   await other.load(plugin, { statePath, appTargets: { [key]: { id: 71, ownerId: 11 } } });
-  assert.match(await command(other, '/gh list'), /仅定时检查/);
+  assert.match(await command(other, '/gh list'), /每 10 分钟检查/);
   api.items.commits.unshift(commit(3));
   assert.deepEqual((await webhook(other, push)).messages, []);
 });
@@ -327,7 +484,7 @@ test('an unverified installation can be recovered on a wake or revoked while pen
   assert.equal(state().installations[key].status, 'deleted');
 });
 
-test('webhooks refresh only the subscribed feed and share public cursors with polling', async t => {
+test('webhooks refresh only the subscribed feed and leave the PR and Issue timer alone', async t => {
   const { h, api, cmd, state, wake } = await setup(t, true);
   await cmd('/gh add Example/Widget all');
   await install(h, api);
@@ -353,7 +510,7 @@ test('webhooks refresh only the subscribed feed and share public cursors with po
   assert.deepEqual((await wake()).messages, []);
 });
 
-test('an early authenticated change cannot hide a delayed public update from polling', async t => {
+test('an early authenticated change cannot hide a delayed public update from a targeted recheck', async t => {
   const { cmd, api, h, wake } = await setup(t, true);
   await cmd('/gh add Example/Widget commit');
   await install(h, api);
@@ -380,7 +537,8 @@ test('a published old draft beyond page one is read publicly once without maskin
   assert.equal(api.calls.at(-1).signed, false);
   assert.deepEqual((await webhook(h, body)).messages, []);
   api.items.releases.unshift(release(32));
-  assert.match((await wake()).messages[0].text, /releases\/tag\/v32\b/);
+  assert.deepEqual((await wake()).messages, []);
+  assert.match(await cmd('/gh check'), /releases\/tag\/v32\b/);
   assert.deepEqual((await webhook(h, body)).messages, []);
   api.items.releases.pop();
   api.items.releases.unshift(oldDraft);
@@ -426,7 +584,7 @@ test('seeing a delayed release below a newer watermark does not drop its pending
   await cmd('/gh add Example/Widget release');
   await install(h, api);
   api.items.releases.unshift(release(3));
-  assert.match((await wake()).messages[0].text, /tag\/v3/);
+  assert.match(await cmd('/gh check'), /tag\/v3/);
   const body = { installation: { id: 4 }, repository, action: 'published', release: { id: 2, draft: false } };
   await assert.rejects(webhook(h, body), /未找到公开/);
   api.items.releases.splice(1, 0, release(2));
@@ -434,7 +592,7 @@ test('seeing a delayed release below a newer watermark does not drop its pending
   assert.deepEqual((await wake()).messages, []);
 });
 
-test('a delayed release survives a newer poll and explicit delivery failure on a feed 304', async t => {
+test('a delayed release survives a newer manual check and explicit delivery failure on a feed 304', async t => {
   const { cmd, api, h, state, statePath, wake } = await setup(t, true);
   api.items.releases = Array.from({ length: 30 }, (_, i) => release(31 - i));
   await cmd('/gh add Example/Widget release');
@@ -444,7 +602,7 @@ test('a delayed release survives a newer poll and explicit delivery failure on a
   writeFileSync(statePath, JSON.stringify(old));
   api.items.releases.push({ ...release(1), published_at: release(32).published_at });
   api.items.releases.unshift(release(33));
-  assert.match((await wake()).messages[0].text, /tag\/v33/);
+  assert.match(await cmd('/gh check'), /tag\/v33/);
   const body = { installation: { id: 4 }, repository, action: 'published', release: { id: 1, draft: false } };
   const runtime = await createPluginContext({ bridge: {
     async send() { return { status: 'failed' }; },
@@ -495,7 +653,7 @@ test('unrelated, malformed and private deliveries never cause reads or chat repl
   assert.deepEqual(state(), before);
 });
 
-test('failed webhook checks surface in run status and recover on the next poll', async t => {
+test('failed webhook checks surface in run status and recover on a targeted recheck', async t => {
   const { cmd, api, h, state, wake } = await setup(t);
   await cmd('/gh add Example/Widget commit');
   await install(h, api);
@@ -541,7 +699,7 @@ test('commands and public URL baseline, atomic state, no historical deliveries, 
   assert.equal(await cmd('/ghsub check example/widget'), '暂无新动态');
   assert.equal(api.bad304, 0);
   assert.ok(api.calls.slice(-2).every(c => c.headers['If-None-Match'] && c.method === 'GET' && c.responseType === 'response'));
-  assert.match(await cmd('/订阅 列表'), /10 分钟[\s\S]*Example\/Widget.*release, commit\n\d{4}-\d\d-/);
+  assert.match(await cmd('/订阅 列表'), /Example\/Widget.*release, commit\n每 10 分钟检查 · 最近检查 \d{4}-\d\d-/);
   assert.match(await cmd('/gh help'), /owner\/repo/);
 });
 
@@ -779,11 +937,11 @@ test('unknown delivery stays visible and never replays the batch', async t => {
   assert.deepEqual((await wake()).messages, []);
   assert.match(await cmd('/gh list'), /送达情况未知/);
   api.items.commits.unshift(commit(3));
-  assert.match((await wake()).messages[0].text, /change 3/);
+  assert.match((await webhook(h, { ...push, after: sha(3) })).messages[0].text, /change 3/);
   assert.equal(state().repos[key].pending, undefined);
 });
 
-test('a restart after sending but before final save cannot duplicate a webhook in a poll', async t => {
+test('a restart after sending but before final save cannot duplicate a webhook during manual recovery', async t => {
   const { h, cmd, api, statePath, state, wake } = await setup(t);
   await cmd('/gh add Example/Widget commit');
   await install(h, api);
@@ -807,9 +965,9 @@ test('a restart after sending but before final save cannot duplicate a webhook i
   assert.match(await cmd('/gh list'), /送达情况未知/);
   assert.deepEqual((await wake()).messages, []);
   api.items.commits.unshift(commit(3));
-  const [next] = (await wake()).messages;
-  assert.match(next.text, /change 3/);
-  assert.doesNotMatch(next.text, /change 2/);
+  const next = await cmd('/gh check');
+  assert.match(next, /change 3/);
+  assert.doesNotMatch(next, /change 2/);
   assert.equal(state().repos[key].pending, undefined);
 });
 
