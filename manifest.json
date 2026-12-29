@@ -321,6 +321,18 @@
         "test.mjs": "8d7c011dedd7e26bdf2fb8a8fb372f3f9d4d42e4"
       }
     },
+    "groups/atlas/skills/avatar-video": {
+      "version": "9c062d9603935dc52089fccd08fac1618ba7b721e183dade2ac7f38be1dfa283",
+      "files": {
+        "SKILL.md": "9d8117b39635122ae3478bcf36dde74dfc678761",
+        "verify.test.cjs": "7bfda3671dcaf1c3aa28c005e3f07066ed0e0021"
+      },
+      "release": {
+        "source": "home",
+        "revision": "04a4c25a26c469eb0ba7f40254febe00886d475f893df5142376dcc4771abbf9",
+        "version": "9c062d9603935dc52089fccd08fac1618ba7b721e183dade2ac7f38be1dfa283"
+      }
+    },
     "groups/atlas/skills/perler-bead": {
       "version": "906007a8e21df2171e6a0517d2f2819bd10e0365dcdedff2b377d713e1625903",
       "release": {
