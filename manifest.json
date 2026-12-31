@@ -210,6 +210,21 @@
         "url.cjs": "dc1739d79d66fb114d2a1f21351ba43fd7b635a1"
       }
     },
+    "groups/atlas/plugins/new_year": {
+      "version": "89805619255b0abb2aa8a13d79209e3e9d6670d96a97e52e8a30c7fcc3dfd32b",
+      "files": {
+        "card.cjs": "798b04b4b9a86b7f5fffcd508cc11e59df1a1611",
+        "main.cjs": "d1c499de8f5a7714dd14fecdc71a5deead97900a",
+        "plugin.json": "19c8210738bb1c918beec216e3f79956c9e04997",
+        "test.cjs": "c027669a29b2028fc94d4c807f8c3ef957a1ba62",
+        "timeline.cjs": "f05668a2d4a7307f46398cca0f9871821383e4fd"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "8dfb9ad70fa8439669b2ec84aa9515c6d8283e80536751d040742128afe30152",
+        "version": "89805619255b0abb2aa8a13d79209e3e9d6670d96a97e52e8a30c7fcc3dfd32b"
+      }
+    },
     "groups/atlas/plugins/pixiv_card": {
       "version": "08aede81cc3066b93055cc92077d992e1f1d5381d207c3d87d4f23dc7281ba84",
       "release": {
