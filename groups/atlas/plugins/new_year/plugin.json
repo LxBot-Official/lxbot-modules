@@ -1,0 +1,6 @@
+{
+  "name": "new_year",
+  "description": "全球跨年接力：按各地元旦零点的 UTC 偏移查看代表地点、下一站北京时间和倒计时。",
+  "entry": "main.cjs",
+  "test": "test.cjs"
+}
