@@ -212,17 +212,17 @@
     },
     "groups/atlas/plugins/new_year": {
       "version": "89805619255b0abb2aa8a13d79209e3e9d6670d96a97e52e8a30c7fcc3dfd32b",
+      "release": {
+        "source": "standalone",
+        "revision": "8dfb9ad70fa8439669b2ec84aa9515c6d8283e80536751d040742128afe30152",
+        "version": "89805619255b0abb2aa8a13d79209e3e9d6670d96a97e52e8a30c7fcc3dfd32b"
+      },
       "files": {
         "card.cjs": "798b04b4b9a86b7f5fffcd508cc11e59df1a1611",
         "main.cjs": "d1c499de8f5a7714dd14fecdc71a5deead97900a",
         "plugin.json": "19c8210738bb1c918beec216e3f79956c9e04997",
         "test.cjs": "c027669a29b2028fc94d4c807f8c3ef957a1ba62",
         "timeline.cjs": "f05668a2d4a7307f46398cca0f9871821383e4fd"
-      },
-      "release": {
-        "source": "standalone",
-        "revision": "8dfb9ad70fa8439669b2ec84aa9515c6d8283e80536751d040742128afe30152",
-        "version": "89805619255b0abb2aa8a13d79209e3e9d6670d96a97e52e8a30c7fcc3dfd32b"
       }
     },
     "groups/atlas/plugins/pixiv_card": {
@@ -334,6 +334,21 @@
         "plugin.json": "65ef44fd9d066ecb1a2aa0b1fc51d06043f2789f",
         "store.mjs": "06b4847ffd7b456d5d688ca44fdfc4debdc3699e",
         "test.mjs": "8d7c011dedd7e26bdf2fb8a8fb372f3f9d4d42e4"
+      }
+    },
+    "groups/atlas/plugins/xqc": {
+      "version": "931a844b26058c03bdfdee3627f44a15bef5297bdba687f69c5011e561975b2f",
+      "files": {
+        "lexicon.mjs": "e54cf95471b53269e4c8bcdf4503f7d501c72cdf",
+        "main.mjs": "93025ed2438c2ca37c41bac69d0bd74e9974f7d8",
+        "plugin.json": "0d072c4985c847713e27a0221a714505ea48301a",
+        "test.mjs": "63e721ded81dea50d17eafb1e4365732443383e0",
+        "translate.mjs": "f864fba26bc59325426ce9985384cb481da3bbe2"
+      },
+      "release": {
+        "source": "standalone",
+        "revision": "61c05a93fd69c750aa811223f13a61e466f7c31adf32aaf81b16f82d96ccda45",
+        "version": "931a844b26058c03bdfdee3627f44a15bef5297bdba687f69c5011e561975b2f"
       }
     },
     "groups/atlas/skills/perler-bead": {
