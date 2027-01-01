@@ -1,0 +1,6 @@
+{
+  "name": "xqc",
+  "description": "本地词典：把短句改成 xQc 风格喊话，或将连读和重复的英文意译成中文。",
+  "entry": "main.mjs",
+  "test": "test.mjs"
+}
